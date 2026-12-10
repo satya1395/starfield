@@ -1,0 +1,27 @@
+node_modules/
+dist/
+coverage/
+storybook-static/
+cdk.out*/
+.turbo/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+apps/web/src/routeTree.gen.ts
+apps/web/public/mockServiceWorker.js
+.DS_Store
+.venv/
+.artifacts/
+.runner-secrets.json
+__pycache__/
+.pytest_cache/
+*.duckdb
+*.egg-info/
+infra/cdk/outputs*.json
+.claude/worktrees/
+
+# Private keys (GitHub App .pem and friends) — never committed, never in an image
+*.pem
+*.key
+/secrets/

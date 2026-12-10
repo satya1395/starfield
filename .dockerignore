@@ -1,0 +1,28 @@
+**/node_modules
+**/dist
+**/coverage
+**/storybook-static
+**/cdk.out*
+**/.turbo
+**/.next
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/*.egg-info
+.artifacts
+.git
+# Env files at any depth, not only the repo root.
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+# Claude Code state and agent worktrees (whole repository copies).
+.claude
+.runner-secrets.json
+docs
+
+# Private keys (GitHub App .pem and friends) — never committed, never in an image
+*.pem
+*.key
+secrets/

@@ -1,0 +1,54 @@
+{
+  "$comment": "The dbt lines the runner image ships, one virtualenv each (apps/runner/Dockerfile installs from this file; the API and web import it so the UI shows the real numbers). A line is a dbt-core minor; its adapters are the newest that resolve against that core (adapters version independently since dbt 1.8, and dbt-databricks caps dbt-core tightly, so the sets are what pip resolves on python:3.12, linux/amd64, not the newest of each). A project pins a line; patch releases inside a line apply with the next image. A line lives at least 12 months after the next one ships, retirement is announced 90 days ahead in the product, and projects still on a retired line move up one line (docs/RELEASES.md rule 4). Startup latency from the image size is tracked at p90; a per-line image is the fallback if it grows.",
+  "default": "1.12",
+  "lines": {
+    "1.9": {
+      "dbt": "1.9.11",
+      "retires": "2027-03-01",
+      "adapters": {
+        "duckdb": "1.11.0",
+        "postgres": "1.11.0",
+        "redshift": "1.11.1",
+        "snowflake": "1.9.4",
+        "bigquery": "1.9.2",
+        "databricks": "1.10.2"
+      }
+    },
+    "1.10": {
+      "dbt": "1.10.23",
+      "retires": null,
+      "adapters": {
+        "duckdb": "1.11.0",
+        "postgres": "1.11.0",
+        "redshift": "1.11.1",
+        "snowflake": "1.12.0",
+        "bigquery": "1.12.0",
+        "databricks": "1.10.9"
+      }
+    },
+    "1.11": {
+      "dbt": "1.11.15",
+      "retires": null,
+      "adapters": {
+        "duckdb": "1.11.0",
+        "postgres": "1.11.0",
+        "redshift": "1.11.1",
+        "snowflake": "1.12.0",
+        "bigquery": "1.12.0",
+        "databricks": "1.12.5"
+      }
+    },
+    "1.12": {
+      "dbt": "1.12.3",
+      "retires": null,
+      "adapters": {
+        "duckdb": "1.11.0",
+        "postgres": "1.11.0",
+        "redshift": "1.11.1",
+        "snowflake": "1.12.0",
+        "bigquery": "1.12.0",
+        "databricks": "1.12.5"
+      }
+    }
+  }
+}
