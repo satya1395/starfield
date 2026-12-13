@@ -1,0 +1,166 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tests: ${{ steps.counts.outputs.table }}
+    # With NEON_API_KEY and NEON_PROJECT_ID set, API tests run on a throwaway Neon branch (the
+    # engine and roles a deployed stage has). Without them (a fork, a fresh clone) they run on
+    # the Postgres service below, so the checks work with no secrets at all.
+    env:
+      HAS_NEON: ${{ secrets.NEON_API_KEY != '' && secrets.NEON_PROJECT_ID != '' }}
+      LOCAL_DATABASE_URL: postgresql://starfield:starfield@localhost:5433/starfield
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: starfield
+          POSTGRES_PASSWORD: starfield
+          POSTGRES_DB: starfield
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U starfield" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - name: Create a Neon branch for this run
+        if: env.HAS_NEON == 'true'
+        id: branch
+        uses: neondatabase/create-branch-action@v5
+        with:
+          api_key: ${{ secrets.NEON_API_KEY }}
+          project_id: ${{ secrets.NEON_PROJECT_ID }}
+          # No `parent`: branches from the project's default branch, whatever it is named.
+          branch_name: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          database: neondb
+          username: neondb_owner
+      - name: Migrate the test database
+        run: pnpm db:migrate
+        env:
+          DATABASE_URL: ${{ steps.branch.outputs.db_url || env.LOCAL_DATABASE_URL }}
+      - name: Seed the local test database
+        if: env.HAS_NEON != 'true'
+        run: pnpm db:seed
+        env:
+          DATABASE_URL: ${{ env.LOCAL_DATABASE_URL }}
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Test
+        id: test
+        run: |
+          set -o pipefail
+          pnpm turbo run test 2>&1 | tee test.log
+        env:
+          TEST_DATABASE_URL: ${{ steps.branch.outputs.db_url || env.LOCAL_DATABASE_URL }}
+      - name: Count tests per package
+        id: counts
+        if: always() && steps.test.outcome != 'skipped'
+        run: |
+          {
+            echo 'table<<EOF'
+            sed 's/\x1b\[[0-9;]*m//g' test.log | grep -E ':test:\s+Tests\s' \
+              | sed -E 's/^@starfield\/([a-z]+):test:\s+Tests\s+(.*)$/| \1 | \2 |/'
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+      - name: Delete the Neon branch
+        if: always() && steps.branch.outcome == 'success'
+        uses: neondatabase/delete-branch-action@v3
+        with:
+          api_key: ${{ secrets.NEON_API_KEY }}
+          project_id: ${{ secrets.NEON_PROJECT_ID }}
+          branch: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Build
+        run: pnpm build
+
+
+  # Security checks on every pull request and push: secrets in the history, dependencies with
+  # known vulnerabilities, and (on pull requests) dependencies a change adds. CodeQL runs in its
+  # own workflow, codeql.yml.
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secrets (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - name: Audit Node dependencies
+        run: pnpm audit --audit-level moderate
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: moderate
+
+
+
+  # One comment on the pull request with every check's outcome and the test counts, updated in
+  # place on each push.
+  report:
+    if: always() && github.event_name == 'pull_request'
+    needs: [verify, scan]
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        with:
+          script: |
+            const needs = JSON.parse(process.env.RESULTS);
+            const icon = (r) => ({ success: "✅", failure: "❌", cancelled: "⏹️", skipped: "➖" })[r] ?? r;
+            const label = { verify: "Lint, typecheck, tests, build", scan: "Secrets, dependency audit and review" };
+            const rows = Object.entries(needs).map(([job, n]) => `| ${label[job] ?? job} | ${icon(n.result)} ${n.result} |`);
+            const tests = needs.verify?.outputs?.tests?.trim();
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              "<!-- starfield-ci-report -->",
+              "### Checks",
+              "",
+              "| Check | Result |",
+              "|---|---|",
+              ...rows,
+              "",
+              ...(tests ? ["**Tests by package**", "", "| Package | Tests |", "|---|---|", tests, ""] : []),
+              "CodeQL results are on the pull request's checks and in the repository's Security tab.",
+              "",
+              `[Workflow run](${run}) · commit ${context.payload.pull_request.head.sha.slice(0, 7)}`,
+            ].join("\n");
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find((c) => c.body?.startsWith("<!-- starfield-ci-report -->"));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });

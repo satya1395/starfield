@@ -2,7 +2,7 @@
   "name": "starfield",
   "private": true,
   "version": "0.0.0",
-  "description": "starfield — managed dbt platform: monorepo for web, api, runner, shared packages and infra",
+  "description": "starfield \u2014 managed dbt platform: monorepo for web, api, runner, shared packages and infra",
   "packageManager": "pnpm@10.15.0",
   "engines": {
     "node": ">=22"
@@ -29,9 +29,9 @@
     "docs:check": "node scripts/docs/check.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.2.0",
-    "turbo": "^2.5.0",
-    "typescript": "^5.9.0"
+    "@biomejs/biome": "~2.5.12",
+    "turbo": "^2.11.14",
+    "typescript": "^5.9.3"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -39,8 +39,10 @@
       "msw"
     ],
     "overrides": {
-      "nextra-theme-docs>zod": "4.1.12",
-      "nextra>zod": "4.1.12"
+      "@esbuild-kit/core-utils>esbuild": "^0.25.0",
+      "@joshwooding/vite-plugin-react-docgen-typescript>glob": "^14.0.6",
+      "minimatch@>=7 <11.0.8": "^11.0.8",
+      "storybook>@vitest/mocker": "^4.1.12"
     }
   }
 }
