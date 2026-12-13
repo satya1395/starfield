@@ -1,0 +1,68 @@
+import { swaggerUI } from "@hono/swagger-ui";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+import { ZodError } from "zod";
+import { authRoutes } from "./auth/routes";
+import { noteRequestError, requestLog } from "./lib/requestLog";
+import { onboardingRoutes } from "./routes/onboarding";
+import { projectRoutes } from "./routes/projects";
+import { workspaceRoutes } from "./routes/workspace";
+
+export const VERSION = "0.1.0";
+
+/**
+ * The HTTP app. Same-origin under /api; the SPA proxies to it in dev and CloudFront routes
+ * /api/* to it in production. Read models are validated against @starfield/contracts on the
+ * way out, so the web app and the API cannot drift.
+ */
+export function createApp() {
+  const app = new OpenAPIHono();
+
+  app.use("/api/*", requestLog);
+
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) {
+      noteRequestError(c.req.raw, err.message);
+      return c.json({ message: err.message }, err.status);
+    }
+    if (err instanceof ZodError) {
+      noteRequestError(c.req.raw, `Invalid request: ${err.issues[0]?.path.join(".") ?? ""}`);
+      return c.json({ message: "Invalid request", issues: err.issues }, 400);
+    }
+    console.error(err);
+    noteRequestError(c.req.raw, err instanceof Error ? err.message : String(err));
+    return c.json({ message: "Internal error" }, 500);
+  });
+
+  const health = createRoute({
+    method: "get",
+    path: "/api/health",
+    tags: ["system"],
+    summary: "Check the API is up",
+    responses: {
+      200: {
+        description: "Service is up",
+        content: {
+          "application/json": {
+            schema: z.object({ ok: z.boolean(), service: z.string(), version: z.string() }),
+          },
+        },
+      },
+    },
+  });
+  app.openapi(health, (c) => c.json({ ok: true, service: "starfield-api", version: VERSION }, 200));
+
+  app.route("/", authRoutes);
+  // Before the tenant routes: /api/workspaces/slug-available must not be read as a workspace slug.
+  app.route("/", onboardingRoutes);
+  app.route("/", workspaceRoutes);
+  app.route("/", projectRoutes);
+
+  app.doc("/api/openapi.json", {
+    openapi: "3.1.0",
+    info: { title: "starfield API", version: VERSION },
+  });
+  app.get("/api/docs", swaggerUI({ url: "/api/openapi.json" }));
+
+  return app;
+}
