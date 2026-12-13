@@ -1,0 +1,1 @@
+ALTER TABLE "connections" ADD COLUMN "credentials_set_at" timestamp with time zone;

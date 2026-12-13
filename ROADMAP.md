@@ -21,8 +21,8 @@ credentials or runs.
 
 | # | Milestone | What you can do when it ships | Status |
 |---|---|---|---|
-| 1 | Foundation | Read the design; build and test the repository | In progress |
-| 2 | Workspaces and the core API | Sign in, create a workspace, add a project, a warehouse connection and environments | Planned |
+| 1 | Foundation | Read the design; build and test the repository | Shipped |
+| 2 | Workspaces and the core API | Sign in, create a workspace, add a project, a warehouse connection and environments | In progress |
 | 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | Planned |
 | 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Planned |
 | 5 | Web console | Do all of the above from a browser instead of the API | Planned |
