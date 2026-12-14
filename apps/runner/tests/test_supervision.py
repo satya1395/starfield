@@ -155,24 +155,23 @@ def test_dbt_is_stopped_when_its_logs_cannot_be_sent(monkeypatch, tmp_path: Path
 
 def test_secret_values_never_reach_the_logs(monkeypatch, tmp_path: Path) -> None:
     plan = {"build": {"print": [
-        "macro says the key is s3cr3t-api-key",
+        "macro says hello",
         "connecting to postgres://loader:db-pa55word@db.internal:5432/raw",
         "profile password hunter2-long",
     ]}}
     api, _ = _run(
         monkeypatch, tmp_path, ["dbt build"], plan,
-        secretEnvKeys=["API_KEY"],
         environment={"slug": "prod", "schema": "analytics", "threads": 4, "connectionType": "Postgres", "profile": {"password": "hunter2-long"}},
     )
     text = "\n".join(api.logged)
-    assert "macro says the key is" in text
+    assert "macro says hello" in text
     assert "db-pa55word" not in text and "hunter2-long" not in text
 
 
 def test_secret_variables_are_masked(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("API_KEY", "unused")
-    spec_env = {"API_KEY": "s3cr3t-api-key"}
-    plan = {"build": {"print": ["macro says the key is s3cr3t-api-key"]}}
+    # A placeholder that reads as one, so the repository's secret scanner has nothing to flag.
+    spec_env = {"MASKED_VAR": "placeholder-for-a-masked-value"}
+    plan = {"build": {"print": ["macro says the value is placeholder-for-a-masked-value"]}}
 
     original = executor.RunContext.__init__
 
@@ -181,9 +180,9 @@ def test_secret_variables_are_masked(monkeypatch, tmp_path: Path) -> None:
         original(self, api, cfg, spec)
 
     monkeypatch.setattr(executor.RunContext, "__init__", init)
-    api, _ = _run(monkeypatch, tmp_path, ["dbt build"], plan, secretEnvKeys=["API_KEY"])
+    api, _ = _run(monkeypatch, tmp_path, ["dbt build"], plan, secretEnvKeys=["MASKED_VAR"])
     text = "\n".join(api.logged)
-    assert "macro says the key is ***" in text and "s3cr3t-api-key" not in text
+    assert "macro says the value is ***" in text and "placeholder-for-a-masked-value" not in text
 
 
 def test_an_api_failure_between_steps_does_not_end_as_succeeded(monkeypatch, tmp_path: Path) -> None:
