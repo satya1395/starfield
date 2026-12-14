@@ -1,7 +1,6 @@
 """Executes one claimed run: workspace → steps → results → artifacts → finish."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -400,6 +399,8 @@ def execute(api: ApiClient, cfg: Config, spec: dict) -> None:
         try:
             api.artifact(ctx.run_id, "logs.txt", render_text(ctx.all_lines).encode(), "text/plain")
         except ApiError:
+            # The log file is a convenience copy: the lines already reached the API one by one,
+            # and failing to store the copy must not stop the run from being finished.
             pass
         api.finish(ctx.run_id, status, summary)
         if not cfg.keep_workdir and ctx.workdir.exists():

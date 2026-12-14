@@ -44,7 +44,7 @@ class Config:
     keep_workdir: bool = False
     # Code of the built-in sample project: baked into the image at /examples, the repo's
     # examples/ folder when running from a checkout.
-    sample_dir: Path = field(default_factory=lambda: _default_sample_dir())
+    sample_dir: Path = field(default_factory=_default_sample_dir)
 
     @classmethod
     def from_env(cls) -> "Config":
