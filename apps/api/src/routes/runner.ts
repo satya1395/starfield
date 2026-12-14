@@ -283,7 +283,8 @@ async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
         name === "catalog.json" ? parsedJson : await storedJson(run.id, "catalog.json");
       const parsed = parseManifest(manifest, catalog);
       // Which model each test checks comes from the manifest, never from the test's name.
-      if (name === "manifest.json") await linkTestsToModels(run.projectId, parsed.testModels);
+      if (name === "manifest.json" && environment.ingest)
+        await linkTestsToModels(run.projectId, parsed.testModels);
       if (!environment.ingest || parsed.nodes.length === 0) return;
       const result = await ingestManifest({
         workspaceId: run.workspaceId,
@@ -844,7 +845,10 @@ export const runnerRoutes = router
             message: nd.message,
           })),
         );
-      // Tests and sources are project-level quality state; keep them in sync with the latest results.
+      // Tests and sources are project-level quality state, kept in sync with the latest results of
+      // the environments that record lineage. A CI or other non-lineage build keeps its own
+      // results above but never changes what the project shows.
+      if (!(await runEnvironment(run.environmentId)).ingest) return c.json({ ok: true });
       const testRows = await db
         .select()
         .from(schema.tests)
@@ -914,6 +918,22 @@ export const runnerRoutes = router
                 updatedAt: new Date(),
               })
               .where(eq(schema.sources.id, src.id));
+          // The first freshness result for a source creates it; dbt is the source of truth.
+          else
+            await db
+              .insert(schema.sources)
+              .values({
+                workspaceId: run.workspaceId,
+                projectId: run.projectId,
+                name: nd.name,
+                loader: "",
+                lagMinutes,
+                lastLoadedAt: loadedAt ?? new Date(Date.now() - lagMinutes * 60_000),
+                note: nd.message,
+                // One real result; "." is a check that never happened, drawn as empty.
+                history: `${".".repeat(23)}${ch}`,
+              })
+              .onConflictDoNothing();
         }
       }
       return c.json({ ok: true });

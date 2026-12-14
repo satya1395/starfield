@@ -406,6 +406,80 @@ describe("what a run's results change", () => {
     expect((await issueRow(`test:${name}`))?.status).toBe("open");
   });
 
+  it("does not change the project's tests or sources from a build that records no lineage", async () => {
+    if (!fx) return;
+    const name = `not_null_ci_only_${tag}`;
+    const uniqueId = `test.acme_analytics.${name}.1`;
+    const prod = await heldRun();
+    await prod.runner(
+      `${prod.path}/results`,
+      post({ step: 4, nodes: [node({ uniqueId, type: "test", name, status: "pass" })] }),
+    );
+    const before = await testRow(name);
+    expect(before?.status).toBe("pass");
+    // A preview (or CI) build of a branch where the test fails: its own results are kept...
+    const preview = await heldRun({ environmentId: fx.preview.id });
+    const source = `stripe_${tag}.payments`;
+    await preview.runner(
+      `${preview.path}/results`,
+      post({
+        step: 4,
+        nodes: [
+          node({ uniqueId, type: "test", name, status: "fail", failures: 9 }),
+          node({
+            uniqueId: `source.acme_analytics.${source}`,
+            type: "source",
+            name: source,
+            status: "error",
+          }),
+        ],
+      }),
+    );
+    const kept = await getSystemDb()
+      .select()
+      .from(schema.runResults)
+      .where(eq(schema.runResults.runId, preview.run.id));
+    expect(kept).toHaveLength(2);
+    // ...but the project's test and source state is what production last said.
+    const after = await testRow(name);
+    expect(after?.status).toBe("pass");
+    expect(after?.history).toBe(before?.history);
+    const [created] = await getSystemDb()
+      .select()
+      .from(schema.sources)
+      .where(and(eq(schema.sources.projectId, fx.project.id), eq(schema.sources.name, source)));
+    expect(created).toBeUndefined();
+  });
+
+  it("creates a source the first time dbt reports its freshness", async () => {
+    if (!fx) return;
+    const source = `shop_${tag}.orders`;
+    const { runner, path } = await heldRun();
+    const res = await runner(
+      `${path}/results`,
+      post({
+        step: 4,
+        nodes: [
+          node({
+            uniqueId: `source.acme_analytics.${source}`,
+            type: "source",
+            name: source,
+            status: "warn",
+            freshnessMinutes: 150,
+            maxLoadedAt: new Date(Date.now() - 150 * 60_000).toISOString(),
+          }),
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    const [created] = await getSystemDb()
+      .select()
+      .from(schema.sources)
+      .where(and(eq(schema.sources.projectId, fx.project.id), eq(schema.sources.name, source)));
+    expect(created?.lagMinutes).toBe(150);
+    expect(created?.history).toBe(`${".".repeat(23)}w`);
+  });
+
   it("records a model's last build from the last step that built it", async () => {
     if (!fx) return;
     const db = getSystemDb();

@@ -63,6 +63,10 @@ read and run on its own. The table shows what is in the repository today.
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
 | 9 | AI assistance through MCP | Point your own LLM at your projects' lineage, runs and failures to write models and fix failures | Planned |
+| 10 | Ask questions no pipeline was built for | An assistant answers a new question by composing dbt SQL over your models in a sandbox, with a budget, and says how far to trust the answer | Planned |
+| 11 | Remember what was asked | Answers are kept per team and reused until a model they depend on is rebuilt | Planned |
+| 12 | Grow the project from real questions | An answer people keep using becomes a tested dbt model, proposed as a pull request for a human to review | Planned |
+| 13 | Governed metrics and agent cost | Ask for metrics by name through dbt's semantic layer; see what assistants cost each team | Planned |
 
 What each milestone contains, and what comes after: [ROADMAP.md](ROADMAP.md).
 
