@@ -53,6 +53,19 @@ describe("S3 artifact store", () => {
     expect(size).toBe(Buffer.byteLength(body));
   });
 
+  it("fails the upload, not the process, when the runner disconnects mid-stream", async () => {
+    const store = await s3Store();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("partial;"));
+      },
+      pull(controller) {
+        controller.error(new Error("socket hang up"));
+      },
+    });
+    await expect(store.put("ws/run/logs.txt", body)).rejects.toThrow("socket hang up");
+  });
+
   it("uploads a buffered body as it is", async () => {
     const store = await s3Store();
     const size = await store.put("ws/run/manifest.json", Buffer.from('{"nodes":{}}'));

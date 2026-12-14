@@ -59,14 +59,21 @@ class S3Store implements ArtifactStore {
     } else {
       // Counts bytes as the uploader pulls them. Nothing flows until it reads, so no chunk can
       // pass before the S3 client has loaded.
-      stream = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>).pipe(
-        new Transform({
-          transform(chunk: Buffer, _enc, done) {
-            size += chunk.length;
-            done(null, chunk);
-          },
-        }),
-      );
+      const counter = new Transform({
+        transform(chunk: Buffer, _enc, done) {
+          size += chunk.length;
+          done(null, chunk);
+        },
+      });
+      // `pipeline`, unlike `.pipe()`, passes a failure either way: a runner that disconnects
+      // fails this upload (the uploader reads the error from `counter`) instead of leaving an
+      // unhandled stream error that would stop the API, and a failed upload stops reading the
+      // request. The outcome is reported by the upload, so the pipeline's own promise is ignored.
+      pipeline(
+        Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>),
+        counter,
+      ).catch(() => {});
+      stream = counter;
     }
     await new Upload({
       client: await this.s3(),
