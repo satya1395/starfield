@@ -23,6 +23,23 @@ alerts. Companies either assemble that from an orchestrator, a secrets manager a
 their credentials to a hosted service. starfield is that layer as one install inside your own
 account, built so that one team's project can never reach another team's credentials or data.
 
+## What it looks like
+
+<a href="docs/img/screens/home.png"><img src="docs/img/screens/home.png" alt="Project home: what needs attention, the last run, test and source health, and the schedule"></a>
+
+<table>
+  <tr>
+    <td width="50%"><a href="docs/img/screens/run.png"><img src="docs/img/screens/run.png" alt="Run detail: the failing step, its timeline, and dbt's logs with the errors highlighted"></a></td>
+    <td width="50%"><a href="docs/img/screens/issues.png"><img src="docs/img/screens/issues.png" alt="Issues: failures grouped by signature, with how often they occur and what they affect"></a></td>
+  </tr>
+  <tr>
+    <td><b>Run detail.</b> Which step failed and why, the timeline, and dbt's own logs with errors and warnings picked out.</td>
+    <td><b>Issues.</b> Every failure grouped by its signature, with how often it recurs, which models it affects, and whether it is new or regressed.</td>
+  </tr>
+</table>
+
+Screens from the demo workspace. Each team sees only its own projects.
+
 **Table of contents**
 
 - [Project focus](#project-focus)
@@ -43,6 +60,21 @@ consistent: a platform team, or the first data engineer who will become one.
   side by side in one install.
 - **Your cloud, your data.** It runs in your own AWS account. Credentials, code and results
   never leave it.
+
+**What a team sees day to day**
+
+<table>
+  <tr>
+    <td width="33%"><a href="docs/img/screens/tests.png"><img src="docs/img/screens/tests.png" alt="Tests: pass rate, failing and flaky tests, and two weeks of results per test"></a></td>
+    <td width="33%"><a href="docs/img/screens/lineage.png"><img src="docs/img/screens/lineage.png" alt="Lineage: models coloured by their last result, with a model's build and neighbours"></a></td>
+    <td width="33%"><a href="docs/img/screens/alerts.png"><img src="docs/img/screens/alerts.png" alt="Alert rules: which failures go to which Slack, PagerDuty or email channel, and what was sent"></a></td>
+  </tr>
+  <tr>
+    <td><b>Tests</b> with their history, failing rows and flaky ones called out.</td>
+    <td><b>Lineage</b> coloured by each model's last result.</td>
+    <td><b>Alert rules</b> that route each kind of failure to the right channel.</td>
+  </tr>
+</table>
 
 starfield runs dbt and nothing else. It is not a general workflow orchestrator; if a pipeline
 needs steps beyond dbt, run starfield jobs from your orchestrator or trigger them from CI.

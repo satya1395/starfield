@@ -1,7 +1,7 @@
 import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { env } from "../env";
 
@@ -57,10 +57,16 @@ class S3Store implements ArtifactStore {
       size = body.length;
       stream = body;
     } else {
-      stream = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>);
-      stream.on("data", (chunk: Buffer) => {
-        size += chunk.length;
-      });
+      // Counts bytes as the uploader pulls them. Nothing flows until it reads, so no chunk can
+      // pass before the S3 client has loaded.
+      stream = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>).pipe(
+        new Transform({
+          transform(chunk: Buffer, _enc, done) {
+            size += chunk.length;
+            done(null, chunk);
+          },
+        }),
+      );
     }
     await new Upload({
       client: await this.s3(),

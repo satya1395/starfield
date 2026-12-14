@@ -480,6 +480,49 @@ describe("what a run's results change", () => {
     expect(created?.history).toBe(`${".".repeat(23)}w`);
   });
 
+  it("keeps each source's freshness rules from dbt, so Home agrees with dbt's status", async () => {
+    if (!fx) return;
+    const projectId = fx.project.id;
+    const source = `shop_${tag}.payments`;
+    const report = async (minutes: number, rules: { warnAfter?: string; errorAfter?: string }) => {
+      const { runner, path } = await heldRun();
+      const res = await runner(
+        `${path}/results`,
+        post({
+          step: 4,
+          nodes: [
+            node({
+              uniqueId: `source.acme_analytics.${source}`,
+              type: "source",
+              name: source,
+              status: "warn",
+              freshnessMinutes: minutes,
+              ...rules,
+            }),
+          ],
+        }),
+      );
+      expect(res.status).toBe(200);
+      const [row] = await getSystemDb()
+        .select({ warnAfter: schema.sources.warnAfter, errorAfter: schema.sources.errorAfter })
+        .from(schema.sources)
+        .where(and(eq(schema.sources.projectId, projectId), eq(schema.sources.name, source)));
+      return row;
+    };
+    // Stale after 30 minutes in dbt: the new source must not keep the 2h default.
+    expect(await report(45, { warnAfter: "30m", errorAfter: "6h" })).toEqual({
+      warnAfter: "30m",
+      errorAfter: "6h",
+    });
+    // A later change to the rules in the project follows on the next result.
+    expect(await report(50, { warnAfter: "40m", errorAfter: "1d" })).toEqual({
+      warnAfter: "40m",
+      errorAfter: "1d",
+    });
+    // A result without rules (none configured, or an older runner) leaves the saved ones.
+    expect(await report(55, {})).toEqual({ warnAfter: "40m", errorAfter: "1d" });
+  });
+
   it("records a model's last build from the last step that built it", async () => {
     if (!fx) return;
     const db = getSystemDb();

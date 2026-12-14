@@ -13,6 +13,9 @@ import { env } from "../env";
  *   goes to the address that was checked, so DNS cannot answer differently between the check and
  *   the request (rebinding).
  * - Redirects are not followed; a 3xx is a failed delivery.
+ * - One deadline covers the whole delivery: name lookup, connecting, and reading the response. A
+ *   server that answers one byte at a time cannot hold a delivery (and the alert evaluation's
+ *   database connection) open past it.
  * - Only the status code comes back. The response body is read up to a cap and discarded, so a
  *   delivery can never be used to read an internal page.
  *
@@ -21,6 +24,8 @@ import { env } from "../env";
  */
 
 const TIMEOUT_MS = 8000;
+/** The whole delivery, start to finish. */
+const DEADLINE_MS = 10_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 
 const blocked = new BlockList();
@@ -74,6 +79,8 @@ export type OutboundRequest = {
   address: ResolvedAddress;
   body: string;
   headers: Record<string, string>;
+  /** Aborted at the delivery's deadline; the sender must stop and reject. */
+  signal: AbortSignal;
 };
 type Sender = (req: OutboundRequest) => Promise<number>;
 
@@ -83,7 +90,7 @@ const dnsResolver: Resolver = async (host) => {
 };
 
 /** Sends over HTTPS to the checked address, keeping the host name for TLS and the Host header. */
-const httpsSender: Sender = ({ url, address, body, headers }) =>
+const httpsSender: Sender = ({ url, address, body, headers, signal }) =>
   new Promise((resolve, reject) => {
     const req = request(
       url,
@@ -91,6 +98,8 @@ const httpsSender: Sender = ({ url, address, body, headers }) =>
         method: "POST",
         headers: { ...headers, "content-length": Buffer.byteLength(body).toString() },
         timeout: TIMEOUT_MS,
+        // Destroys the request and its response when the deadline passes.
+        signal,
         // Always the checked address. Node asks for a list when it races IPv4 and IPv6.
         lookup: (_host, opts, cb) =>
           (opts as { all?: boolean }).all
@@ -150,10 +159,33 @@ export async function postJson(
   if (opts.allowedHosts && !opts.allowedHosts.some((h) => hostMatches(host, h)))
     throw new Error(`only ${opts.allowedHosts.join(", ")} is allowed for this channel`);
 
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), DEADLINE_MS);
+  try {
+    return await deliver(url, host, payload, opts.headers, abort.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function deliver(
+  url: URL,
+  host: string,
+  payload: unknown,
+  headers: Record<string, string> | undefined,
+  deadline: AbortSignal,
+): Promise<void> {
+  const late = new Promise<never>((_, reject) =>
+    deadline.addEventListener("abort", () =>
+      reject(new Error(`no complete response within ${DEADLINE_MS / 1000} s`)),
+    ),
+  );
+  late.catch(() => {});
   let addresses: ResolvedAddress[];
   try {
-    addresses = await resolver(host);
-  } catch {
+    addresses = await Promise.race([resolver(host), late]);
+  } catch (e) {
+    if (deadline.aborted) throw e;
     throw new Error(`could not resolve ${host}`);
   }
   if (!addresses.length) throw new Error(`could not resolve ${host}`);
@@ -164,12 +196,17 @@ export async function postJson(
       `${host} resolves to an internal address; an operator can allow it with ALERT_ALLOWED_PRIVATE_HOSTS`,
     );
 
-  const status = await sender({
-    url,
-    address: addresses[0] as ResolvedAddress,
-    body: JSON.stringify(payload),
-    headers: { "content-type": "application/json", ...opts.headers },
-  });
+  // Raced as well, so a sender that ignores the signal still cannot outlive the deadline.
+  const status = await Promise.race([
+    sender({
+      url,
+      address: addresses[0] as ResolvedAddress,
+      body: JSON.stringify(payload),
+      headers: { "content-type": "application/json", ...headers },
+      signal: deadline,
+    }),
+    late,
+  ]);
   if (status >= 300 && status < 400) throw new Error(`HTTP ${status}: redirects are not followed`);
   if (status < 200 || status >= 300) throw new Error(`HTTP ${status}`);
 }

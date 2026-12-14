@@ -143,3 +143,46 @@ describe("postJson", () => {
     vi.resetModules();
   });
 });
+
+describe("the delivery deadline", () => {
+  it("gives up on a server that never finishes answering", async () => {
+    vi.useFakeTimers();
+    try {
+      let aborted = false;
+      setOutboundForTests({
+        resolve: async () => [PUBLIC],
+        // A server that trickles its answer: the request only ends when the deadline aborts it.
+        send: (req) =>
+          new Promise<number>((_, reject) =>
+            req.signal.addEventListener("abort", () => {
+              aborted = true;
+              reject(new Error("aborted"));
+            }),
+          ),
+      });
+      const delivery = postJson("https://hooks.example.com/x", {});
+      const outcome = expect(delivery).rejects.toThrow(/no complete response within 10 s/);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await outcome;
+      expect(aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("covers a name lookup that hangs", async () => {
+    vi.useFakeTimers();
+    try {
+      setOutboundForTests({
+        resolve: () => new Promise(() => {}),
+        send: async () => 200,
+      });
+      const delivery = postJson("https://hooks.example.com/x", {});
+      const outcome = expect(delivery).rejects.toThrow(/no complete response within 10 s/);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

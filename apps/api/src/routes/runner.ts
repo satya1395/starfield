@@ -907,6 +907,12 @@ export const runnerRoutes = router
           // `freshnessMinutes` is dbt's age for the source; `rows` stays what its name says.
           const lagMinutes = nd.freshnessMinutes ?? src?.lagMinutes ?? 0;
           const loadedAt = parsedDate(nd.maxLoadedAt);
+          // dbt's own rules for this source, when it has them: Home judges health by the saved
+          // thresholds, so they must be the ones dbt used for this result's status.
+          const thresholds = {
+            ...(nd.warnAfter ? { warnAfter: nd.warnAfter } : {}),
+            ...(nd.errorAfter ? { errorAfter: nd.errorAfter } : {}),
+          };
           if (src)
             await db
               .update(schema.sources)
@@ -915,6 +921,7 @@ export const runnerRoutes = router
                 lagMinutes,
                 lastLoadedAt: loadedAt ?? new Date(Date.now() - lagMinutes * 60_000),
                 note: nd.message || src.note,
+                ...thresholds,
                 updatedAt: new Date(),
               })
               .where(eq(schema.sources.id, src.id));
@@ -930,6 +937,7 @@ export const runnerRoutes = router
                 lagMinutes,
                 lastLoadedAt: loadedAt ?? new Date(Date.now() - lagMinutes * 60_000),
                 note: nd.message,
+                ...thresholds,
                 // One real result; "." is a check that never happened, drawn as empty.
                 history: `${".".repeat(23)}${ch}`,
               })

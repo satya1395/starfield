@@ -2431,6 +2431,17 @@ export const RunnerResultsBatch = z.object({
       freshnessMinutes: z.number().int().nullable().optional(),
       /** Source nodes only: dbt's `max_loaded_at`, ISO. */
       maxLoadedAt: z.string().nullable().optional(),
+      /** Source nodes only: the source's freshness rules from dbt, as "30m", "2h" or "1d". */
+      warnAfter: z
+        .string()
+        .regex(/^\d+[mhd]$/)
+        .nullable()
+        .optional(),
+      errorAfter: z
+        .string()
+        .regex(/^\d+[mhd]$/)
+        .nullable()
+        .optional(),
     }),
   ),
 });
