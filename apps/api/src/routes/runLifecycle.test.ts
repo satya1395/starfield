@@ -612,6 +612,33 @@ describe("alerts", () => {
     expect((await issueRow(`test:${name}`))?.count).toBe(2);
   });
 
+  it("opens and resolves issues only from builds that record lineage", async () => {
+    if (!fx) return;
+    const name = `unique_preview_${tag}`;
+    const uniqueId = `test.acme_analytics.${name}.1`;
+    const build = async (environmentId: string, status: string) => {
+      const { runner, path } = await heldRun({ environmentId });
+      await runner(
+        `${path}/results`,
+        post({ step: 4, nodes: [node({ uniqueId, type: "test", name, status, failures: 1 })] }),
+      );
+      await runner(
+        `${path}/finish`,
+        post({ status: status === "fail" ? "failed" : "succeeded", summary: "" }),
+      );
+      await drainAlertEvaluations();
+    };
+    // A failing preview build of a branch opens nothing...
+    await build(fx.preview.id, "fail");
+    expect(await issueRow(`test:${name}`)).toBeNull();
+    // ...a failing production build does...
+    await build(fx.prod.id, "fail");
+    expect((await issueRow(`test:${name}`))?.status).toBe("open");
+    // ...and a passing preview build does not resolve it.
+    await build(fx.preview.id, "pass");
+    expect((await issueRow(`test:${name}`))?.status).toBe("open");
+  });
+
   it("sends nothing for a muted issue, whatever the rule's throttle", async () => {
     if (!fx) return;
     const db = getSystemDb();

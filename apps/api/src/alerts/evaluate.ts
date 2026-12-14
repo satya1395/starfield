@@ -122,6 +122,15 @@ export async function evaluateAlerts(runId: string): Promise<void> {
 
 async function evaluateFinishedRun(run: typeof schema.runs.$inferSelect): Promise<void> {
   const db = getDb();
+  // Issues and alerts describe the project, so only builds that record its lineage raise or
+  // resolve them. A CI or preview build of a branch reports through its own run and the pull
+  // request's check, never by opening, closing or alerting on the project's issues.
+  const [environment] = await db
+    .select({ contributesToLineage: schema.environments.contributesToLineage })
+    .from(schema.environments)
+    .where(eq(schema.environments.id, run.environmentId))
+    .limit(1);
+  if (!environment?.contributesToLineage) return;
   const [project, results, rules, job] = await Promise.all([
     db
       .select()
