@@ -16,17 +16,17 @@
     "seed": "tsx src/seed.ts"
   },
   "dependencies": {
-    "drizzle-orm": "^0.44.0",
-    "pg": "^8.16.0",
-    "@starfield/fixtures": "workspace:*"
+    "@starfield/fixtures": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@starfield/config": "workspace:*",
-    "@types/node": "^22.15.0",
-    "@types/pg": "^8.15.0",
-    "drizzle-kit": "^0.31.0",
-    "typescript": "^5.9.0",
-    "vitest": "^3.2.0",
-    "tsx": "^4.20.0"
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
   }
 }
