@@ -2366,6 +2366,11 @@ export const RunSpec = z.object({
     z.object({ index: z.number().int(), name: z.string(), command: z.string().nullable() }),
   ),
   envVars: z.record(z.string(), z.string()),
+  /**
+   * The job's timeout in seconds: the runner stops dbt and fails the run when it is exceeded.
+   * Additive with a default, so older runners keep working (docs/RELEASES.md rule 1).
+   */
+  timeoutSeconds: z.number().int().positive().nullable().default(null),
   generateDocs: z.boolean(),
   defer: z.boolean(),
   /** Run-token path that serves the production manifest for slim CI (`--defer --state`); null when none exists yet. */

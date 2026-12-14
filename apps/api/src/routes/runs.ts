@@ -27,7 +27,7 @@ import {
   type User,
 } from "../lib/context";
 import { finalizeRun } from "../lib/finalizeRun";
-import { notFound } from "../lib/http";
+import { conflict, notFound } from "../lib/http";
 import { launchRunners } from "../lib/launcher";
 import { readStepLogs, streamRunLogs } from "../lib/logStream";
 import { defineRoute, newRouter } from "../lib/openapi";
@@ -64,6 +64,13 @@ export async function createRun(opts: {
   // here, so this is the one place a spent or ended trial stops new runs.
   await assertCanRun(opts.workspaceId);
   const db = getDb();
+  // Run numbers are per project and unique: lock the project row so two runs started at the same
+  // moment are numbered one after the other instead of both taking max + 1.
+  await db
+    .select({ id: schema.projects.id })
+    .from(schema.projects)
+    .where(eq(schema.projects.id, opts.project.id))
+    .for("no key update");
   const [agg] = await db
     .select({ n: max(schema.runs.number) })
     .from(schema.runs)
@@ -259,6 +266,12 @@ export const runRoutes = newRouter<Vars>()
         })
         .from(schema.runs)
         .where(and(inRange, sql`${schema.runs.durationMs} is not null`));
+      // The summary strip counts runs in the range; the table's total pages every matching run.
+      const [ranged] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.runs)
+        .where(inRange);
+      const inRangeCount = ranged?.count ?? 0;
       const daysInRange = { "24h": 1, "7d": 7, "30d": 30, "90d": 90 }[q.range];
       const inEnv = jobRows.filter((j) => ids.includes(j.environmentId));
       const mainJob = inEnv.find((j) => j.trigger === "daily") ?? inEnv[0] ?? null;
@@ -280,8 +293,8 @@ export const runRoutes = newRouter<Vars>()
             failed: sum("fail"),
             warned: sum("warn"),
             successRate: finished ? Math.round((succeeded / finished) * 1000) / 10 : 100,
-            count: totals?.total ?? 0,
-            perDayAvg: Math.round(((totals?.total ?? 0) / daysInRange) * 10) / 10,
+            count: inRangeCount,
+            perDayAvg: Math.round((inRangeCount / daysInRange) * 10) / 10,
             medianMs: durations?.median == null ? null : Math.round(Number(durations.median)),
             p95Ms: durations?.p95 == null ? null : Math.round(Number(durations.p95)),
             runTimeMs: Number(durations?.runTime ?? 0),
@@ -655,6 +668,15 @@ export const runRoutes = newRouter<Vars>()
       const results = await runResultsOf(c.get("project").id, c.req.param("runId") as string, [
         "test",
       ]);
+      // Which model a test checks is stored from the manifest; nothing is guessed from its name.
+      const testModel = new Map(
+        (
+          await getDb()
+            .select({ name: schema.tests.name, model: schema.tests.model })
+            .from(schema.tests)
+            .where(eq(schema.tests.projectId, c.get("project").id))
+        ).map((t) => [t.name, t.model]),
+      );
       const rows = results.map((r) => {
         const kind =
           r.status === "fail" || r.status === "error" || r.status === "runtime_error"
@@ -666,11 +688,7 @@ export const runRoutes = newRouter<Vars>()
                 : ("pass" as const);
         return {
           name: r.name,
-          model:
-            r.uniqueId
-              .split(".")[2]
-              ?.replace(/^(not_null|unique|accepted_values|relationships)_/, "")
-              .split("_")[0] ?? "",
+          model: testModel.get(r.name) ?? "",
           kind,
           result:
             kind === "fail"
@@ -964,6 +982,9 @@ export const runRoutes = newRouter<Vars>()
           break;
         }
         case "cancel":
+          // Only work that has not finished can be cancelled; a finished run keeps its outcome.
+          if (run.status !== "queued" && run.status !== "running")
+            throw conflict(`Run #${run.number} has already finished`);
           if (run.status === "running" && run.claimedAt) {
             // A runner owns this run: ask it to stop; it marks the step and calls finish.
             await db
@@ -991,7 +1012,8 @@ export const runRoutes = newRouter<Vars>()
           }
           {
             const durationMs = run.startedAt ? Date.now() - run.startedAt.getTime() : null;
-            await db
+            // The status condition makes this a no-op if the run finished in the meantime.
+            const [cancelled] = await db
               .update(schema.runs)
               .set({
                 status: "cancelled",
@@ -1002,7 +1024,11 @@ export const runRoutes = newRouter<Vars>()
                 durationMs,
                 updatedAt: new Date(),
               })
-              .where(eq(schema.runs.id, run.id));
+              .where(
+                and(eq(schema.runs.id, run.id), inArray(schema.runs.status, ["queued", "running"])),
+              )
+              .returning({ id: schema.runs.id });
+            if (!cancelled) throw conflict(`Run #${run.number} has already finished`);
             // This used to close the run and nothing else, so a pull request's check run
             // stayed "in progress" for good and no alert ever saw the cancellation.
             await finalizeRun(run, {

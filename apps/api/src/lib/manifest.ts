@@ -51,6 +51,8 @@ export interface ParsedManifest {
   dbtVersion: string;
   generatedAt: string | null;
   nodes: ManifestNode[];
+  /** Test name → the name of the model, seed, snapshot or source it checks. */
+  testModels: Record<string, string>;
 }
 
 type Json = Record<string, unknown>;
@@ -153,6 +155,7 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
   // Which tests hit which node/column, so a column can show its tests without a second pass.
   const testsByNode = new Map<string, string[]>();
   const testsByColumn = new Map<string, string[]>();
+  const testTargets = new Map<string, string>();
   for (const [uniqueId, value] of Object.entries(rawNodes)) {
     if (!uniqueId.startsWith("test.")) continue;
     const node = obj(value);
@@ -160,6 +163,8 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
     const target = attachedNode(node);
     if (!target) continue;
     const label = testLabel(node);
+    const testName = str(node.name);
+    if (testName) testTargets.set(testName, target);
     testsByNode.set(target, [...(testsByNode.get(target) ?? []), label]);
     const column = str(node.column_name) || str(obj(obj(node.test_metadata).kwargs).column_name);
     if (column) {
@@ -245,10 +250,18 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
   }
   nodes.sort((a, b) => a.name.localeCompare(b.name));
 
+  const nameOf = new Map(nodes.map((n) => [n.uniqueId, n.name]));
+  const testModels: Record<string, string> = {};
+  for (const [test, target] of testTargets) {
+    const name = nameOf.get(target);
+    if (name) testModels[test] = name;
+  }
+
   return {
     dbtVersion: str(metadata.dbt_version),
     generatedAt: str(metadata.generated_at) || null,
     nodes,
+    testModels,
   };
 }
 
@@ -272,7 +285,18 @@ export async function ingestManifest(opts: {
   const { getDb, schema } = await import("../db");
   const db = getDb();
   const now = new Date();
-  const rows = opts.parsed.nodes;
+  // Models are stored by (project, name) for now, so two nodes with one name (versioned models,
+  // or the same name in two packages) would make the insert touch one row twice and fail. Keep
+  // the first per name and say which were left out; storing by unique ID is on the roadmap.
+  const seen = new Set<string>();
+  const rows = opts.parsed.nodes.filter((n) => {
+    if (seen.has(n.name)) {
+      console.warn(`[manifest] ${n.uniqueId} shares the name ${n.name} with another node; skipped`);
+      return false;
+    }
+    seen.add(n.name);
+    return true;
+  });
   if (rows.length === 0) return { upserted: 0, removed: 0 };
   const excluded = (column: string) => sql.raw(`excluded."${column}"`);
   await db

@@ -28,9 +28,15 @@ async function recordLastBuilds(run: RunRow) {
            last_rows = r.rows,
            last_duration_ms = r.execution_ms,
            updated_at = now()
-      from run_results r
-     where r.run_id = ${run.id}
-       and r.type in ('model', 'seed', 'snapshot')
+      from (
+        -- A node can run twice in one run (dbt seed, then dbt build): its last step decides.
+        select distinct on (unique_id, name) *
+          from run_results
+         where run_id = ${run.id}
+           and type in ('model', 'seed', 'snapshot')
+         order by unique_id, name, step desc, created_at desc
+      ) r
+     where true
        and m.project_id = ${run.projectId}
        and (m.unique_id = r.unique_id or (m.unique_id = '' and m.name = r.name))`);
 }
@@ -90,11 +96,12 @@ export async function finalizeRun(
  * "nothing has run in 12 hours" alarm counts. A run that never started has no duration to report.
  */
 function emitRunMetrics(run: RunRow, status: string, durationMs: number | null): void {
-  const outcome = status === "success" ? "success" : status;
+  // Runs finish as "succeeded"; the metric's outcome dimension has always been "success".
+  const outcome = status === "succeeded" ? "success" : status;
   if (durationMs !== null)
     metric("RunDurationSeconds", Math.max(0, Math.round(durationMs / 1000)), {
       unit: "Seconds",
       dimensions: { DbtLine: dbtLineOf(run.dbtVersion), Outcome: outcome },
     });
-  if (run.kind === "scheduled" && status === "success") metric("ScheduledRunSucceeded");
+  if (run.kind === "scheduled" && status === "succeeded") metric("ScheduledRunSucceeded");
 }

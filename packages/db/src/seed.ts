@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as fx from "@starfield/fixtures";
 import { sql } from "drizzle-orm";
@@ -20,6 +20,21 @@ function loadEnv() {
       if (m?.[1] && !process.env[m[1]]) process.env[m[1]] = m[2] ?? "";
     }
   } catch {}
+}
+
+/** Merges entries into the local secret map (RUNNER_SECRETS_FILE, git-ignored). */
+function writeDevSecrets(entries: Record<string, unknown>) {
+  if (process.env.NODE_ENV === "production" || !Object.keys(entries).length) return;
+  const file = resolve(
+    process.cwd(),
+    "../..",
+    process.env.RUNNER_SECRETS_FILE || ".runner-secrets.json",
+  );
+  let map: Record<string, unknown> = {};
+  try {
+    map = JSON.parse(readFileSync(file, "utf8"));
+  } catch {}
+  writeFileSync(file, `${JSON.stringify({ ...map, ...entries }, null, 2)}\n`, { mode: 0o600 });
 }
 
 const NOW = new Date();
@@ -697,17 +712,19 @@ async function main() {
   const psGeneral = fx.projectSettingsGeneralTab();
   const psMembers = fx.projectSettingsMembersTab();
   const psTokens = fx.projectSettingsTokensTab();
+  // A secret variable stores a secret reference, like a connection; its value lives in the secret
+  // store. Locally that is the RUNNER_SECRETS_FILE map, so the seed puts a placeholder there.
+  const devSecrets: Record<string, { value: string }> = {};
   await db.insert(s.projectEnvVars).values(
-    psGeneral.envVars.map((v) => ({
-      workspaceId: ws.id,
-      projectId: analytics.id,
-      key: v.key,
-      // The General tab masks secret values before returning them to the client (see
-      // apps/api/src/routes/projectSettings.ts); seed the real literal here instead.
-      value: v.secret ? "sk_live_51H…9Qz" : v.value,
-      secret: v.secret,
-    })),
+    psGeneral.envVars.map((v) => {
+      if (!v.secret)
+        return { workspaceId: ws.id, projectId: analytics.id, key: v.key, value: v.value };
+      const ref = `starfield/local/${ws.id}/env-${v.key.toLowerCase()}`;
+      devSecrets[ref] = { value: "seed-placeholder-not-a-secret" };
+      return { workspaceId: ws.id, projectId: analytics.id, key: v.key, value: ref, secret: true };
+    }),
   );
+  writeDevSecrets(devSecrets);
   await db.insert(s.apiTokens).values([
     ...psTokens.tokens.map((t) => ({
       workspaceId: ws.id,

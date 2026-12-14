@@ -29,7 +29,7 @@ import { badRequest, notFound, unauthorized, upgradeRequired } from "../lib/http
 import { ingestManifest, parseManifest } from "../lib/manifest";
 import { metric } from "../lib/metrics";
 import { defineRoute, newRouter } from "../lib/openapi";
-import { profileFor } from "../lib/secrets";
+import { profileFor, resolveSecret } from "../lib/secrets";
 
 const bearer = (c: { req: { header: (n: string) => string | undefined } }) => {
   const header = c.req.header("authorization") ?? "";
@@ -113,13 +113,34 @@ const requireRunToken: MiddlewareHandler<RunEnv> = async (c, next) => {
     !sameToken(hashToken(bearer(c)), run.runnerTokenHash)
   )
     throw runnerRefused(unauthorized("Run token rejected"));
-  c.set("run", run);
   // Everything the runner writes about this run is fenced to the run's workspace.
-  await withTenant(run.workspaceId, () => next());
+  await withTenant(run.workspaceId, async () => {
+    // Check again under a key-share lock held to the end of this request. It does not block
+    // heartbeats or other writes about the run, only `finish`, which takes the row's full lock
+    // before clearing the token: finish waits for writes already in flight, and a write that
+    // arrives after it reads the cleared token here and is refused.
+    const [locked] = await getDb()
+      .select()
+      .from(schema.runs)
+      .where(eq(schema.runs.id, run.id))
+      .for("key share");
+    if (!locked?.runnerTokenHash || !sameToken(hashToken(bearer(c)), locked.runnerTokenHash))
+      throw runnerRefused(unauthorized("Run token rejected"));
+    c.set("run", locked);
+    await next();
+  });
 };
 
 const historyChar = (status: string) =>
   status === "fail" || status === "error" ? "f" : status === "warn" ? "w" : "g";
+
+/** A job's timeout ("45 min", "2 h", "90m") in seconds, or null when it sets none. */
+export function timeoutSeconds(text: string): number | null {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(m|min|mins|minutes?|h|hr|hrs|hours?)\s*$/i.exec(text);
+  if (!m?.[1] || !m[2]) return null;
+  const n = Number(m[1]) * (m[2].toLowerCase().startsWith("h") ? 3600 : 60);
+  return n > 0 ? Math.round(n) : null;
+}
 
 /** An ISO timestamp the runner sent, or null when it is absent or unparseable. */
 const parsedDate = (iso: string | null | undefined): Date | null => {
@@ -250,27 +271,81 @@ async function storedJson(runId: string, name: string): Promise<unknown> {
  */
 async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
   const environment = await runEnvironment(run.environmentId);
-  if (!environment.ingest) return;
   try {
-    const parsedJson: unknown = JSON.parse(bytes.toString("utf8"));
-    const manifest =
-      name === "manifest.json" ? parsedJson : await storedJson(run.id, "manifest.json");
-    if (!manifest) return;
-    const catalog = name === "catalog.json" ? parsedJson : await storedJson(run.id, "catalog.json");
-    const parsed = parseManifest(manifest, catalog);
-    if (parsed.nodes.length === 0) return;
-    const result = await ingestManifest({
-      workspaceId: run.workspaceId,
-      projectId: run.projectId,
-      parsed,
-      authoritative: environment.authoritative,
+    // A savepoint: a failed insert rolls back only the ingestion, never the artifact record or
+    // anything else this request already wrote (an aborted transaction would lose all of it).
+    await getDb().transaction(async () => {
+      const parsedJson: unknown = JSON.parse(bytes.toString("utf8"));
+      const manifest =
+        name === "manifest.json" ? parsedJson : await storedJson(run.id, "manifest.json");
+      if (!manifest) return;
+      const catalog =
+        name === "catalog.json" ? parsedJson : await storedJson(run.id, "catalog.json");
+      const parsed = parseManifest(manifest, catalog);
+      // Which model each test checks comes from the manifest, never from the test's name.
+      if (name === "manifest.json") await linkTestsToModels(run.projectId, parsed.testModels);
+      if (!environment.ingest || parsed.nodes.length === 0) return;
+      const result = await ingestManifest({
+        workspaceId: run.workspaceId,
+        projectId: run.projectId,
+        parsed,
+        authoritative: environment.authoritative,
+      });
+      console.log(
+        `[runner] run ${run.number}: ${name} → ${result.upserted} nodes (${result.removed} removed), dbt ${parsed.dbtVersion || "?"}`,
+      );
     });
-    console.log(
-      `[runner] run ${run.number}: ${name} → ${result.upserted} nodes (${result.removed} removed), dbt ${parsed.dbtVersion || "?"}`,
-    );
   } catch (e) {
     console.error(`[runner] run ${run.number}: ${name} could not be ingested:`, e);
   }
+}
+
+/** Graph artifacts above this size are stored but not parsed; parsing holds them in memory. */
+const MAX_PARSED_ARTIFACT_BYTES = 200 * 1024 * 1024;
+
+/**
+ * Reads a body into memory if it is at most `limit` bytes. A larger body is handed back as a
+ * stream that replays what was read and then the rest, so it can still be stored.
+ */
+export async function bufferUpTo(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<{ bytes: Buffer; rest: null } | { bytes: null; rest: ReadableStream<Uint8Array> }> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { bytes: Buffer.concat(chunks), rest: null };
+    chunks.push(value);
+    total += value.length;
+    if (total > limit) break;
+  }
+  const rest = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      chunks.length = 0;
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return { bytes: null, rest };
+}
+
+/** Sets `tests.model` from the manifest's test → model map. */
+async function linkTestsToModels(projectId: string, testModels: Record<string, string>) {
+  const entries = Object.entries(testModels);
+  if (!entries.length) return;
+  await getDb().execute(sql`
+    update tests t set model = m.model, updated_at = now()
+      from (select * from jsonb_each_text(${JSON.stringify(testModels)}::jsonb)) as m(name, model)
+     where t.project_id = ${projectId} and t.name = m.name and t.model <> m.model`);
 }
 
 /**
@@ -316,7 +391,7 @@ export async function failUnstartableRun(
 }
 
 /** Loads everything the runner needs for a claimed run, resolving the warehouse profile. */
-async function buildSpec(id: string): Promise<RunSpec> {
+export async function buildSpec(id: string): Promise<RunSpec> {
   const db = getDb();
   const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, id)).limit(1);
   if (!run) throw notFound("Run not found");
@@ -376,6 +451,29 @@ async function buildSpec(id: string): Promise<RunSpec> {
         );
       })
     : null;
+  // Secret variables are stored as secret references and resolved only into this spec, which
+  // goes to the one runner that claimed the run and is never stored or logged.
+  const envVars: Record<string, string> = {};
+  for (const v of vars) {
+    if (!v.secret) {
+      envVars[v.key] = v.value;
+      continue;
+    }
+    const secret = await resolveSecret(v.value).catch(() => null);
+    const value =
+      typeof secret?.value === "string"
+        ? secret.value
+        : Object.values(secret ?? {}).find((x): x is string => typeof x === "string");
+    if (value === undefined)
+      throw badRequest(`Secret variable ${v.key} has no value in the secret store`);
+    envVars[v.key] = value;
+  }
+  // `{number}` in a CI environment's schema is the pull request's number, so every push to the
+  // same pull request rebuilds one schema; a run without one falls back to its own. The profile
+  // dbt reads is built from the resolved name, not the template.
+  const schemaName = environment.schema.replace("{number}", String(run.prNumber ?? run.number));
+  // A job's own thread count and timeout win over the environment's default.
+  const threads = job?.threads ?? environment.threads;
   const minted = mintRunToken();
   // A job may probe another dbt line than the project's pin; the run records what it built with.
   const line = asDbtLine(job?.dbtVersion ?? project.dbtVersion);
@@ -401,15 +499,14 @@ async function buildSpec(id: string): Promise<RunSpec> {
     },
     environment: {
       slug: environment.slug,
-      // `{number}` in a CI environment's schema is the pull request's number, so every
-      // push to the same pull request rebuilds one schema; a run without one falls back to its own.
-      schema: environment.schema.replace("{number}", String(run.prNumber ?? run.number)),
-      threads: environment.threads,
+      schema: schemaName,
+      threads,
       connectionType: connection.type,
-      profile: await profileFor(connection, environment, project.slug),
+      profile: await profileFor(connection, { schema: schemaName, threads }, project.slug),
     },
+    timeoutSeconds: job ? timeoutSeconds(job.timeout) : null,
     steps: steps.map((s) => ({ index: s.index, name: s.name, command: s.command })),
-    envVars: Object.fromEntries(vars.filter((v) => !v.secret).map((v) => [v.key, v.value])),
+    envVars,
     generateDocs: job?.generateDocs ?? false,
     defer: job?.defer ?? false,
     // Served under this run's own token; the API resolves the production artifact server-side.
@@ -753,6 +850,9 @@ export const runnerRoutes = router
         .from(schema.tests)
         .where(eq(schema.tests.projectId, run.projectId));
       for (const nd of body.nodes) {
+        // A skipped test did not run (usually its model failed): it neither passes nor clears a
+        // failure, so it leaves the test's status and history as they were.
+        if (nd.type === "test" && nd.status === "skipped") continue;
         if (nd.type === "test") {
           const status =
             nd.status === "fail" || nd.status === "error"
@@ -773,19 +873,20 @@ export const runnerRoutes = router
               })
               .where(eq(schema.tests.id, existing.id));
           else {
-            const model = nd.uniqueId.split(".").slice(-2, -1)[0] ?? "";
             await db.insert(schema.tests).values({
               workspaceId: run.workspaceId,
               projectId: run.projectId,
               name: nd.name,
-              model: nd.name.split("_").slice(1, 3).join("_") || model,
+              // Filled in from the manifest, which the runner uploads right after the results.
+              model: "",
               type: (["not_null", "unique", "relationships", "accepted_values"].find((t) =>
                 nd.name.startsWith(t),
               ) ?? "custom") as string,
               severity: status === "warn" ? "warn" : "error",
               status,
               rows: nd.failures ?? 0,
-              history: `ggggggggggggg${historyChar(nd.status)}`,
+              // One real result; "." is a run that never happened, drawn as empty.
+              history: `.............${historyChar(nd.status)}`,
               lastRunAt: new Date(),
             });
           }
@@ -835,10 +936,16 @@ export const runnerRoutes = router
       const key = artifactKey(run.workspaceId, run.id, name);
       const body = c.req.raw.body;
       if (!body) throw badRequest("Empty body");
-      // The graph artifacts are read as well as stored, so they are buffered rather than piped.
+      // The graph artifacts are read as well as stored, so they are buffered rather than piped,
+      // up to a size the API can hold; a larger one is stored like any file and not parsed.
       const graph = name === "manifest.json" || name === "catalog.json";
-      const bytes = graph ? Buffer.from(await c.req.arrayBuffer()) : null;
-      const size = await artifactStore().put(key, bytes ?? body);
+      const read = graph
+        ? await bufferUpTo(body, MAX_PARSED_ARTIFACT_BYTES)
+        : { bytes: null, rest: body };
+      if (graph && !read.bytes)
+        console.warn(`[runner] run ${run.number}: ${name} is too large to parse; stored only`);
+      const bytes = read.bytes;
+      const size = await artifactStore().put(key, bytes ?? read.rest);
       const db = getDb();
       await db
         .insert(schema.artifacts)
@@ -878,6 +985,12 @@ export const runnerRoutes = router
       const run = c.get("run");
       const body = RunnerFinish.parse(await c.req.json());
       const db = getDb();
+      // Waits for this run's in-flight writes (they hold key-share locks) before the token dies.
+      await db
+        .select({ id: schema.runs.id })
+        .from(schema.runs)
+        .where(eq(schema.runs.id, run.id))
+        .for("update");
       const now = new Date();
       const durationMs = run.startedAt ? now.getTime() - run.startedAt.getTime() : null;
       await db

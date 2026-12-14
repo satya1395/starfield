@@ -20,6 +20,8 @@ type Event = {
   body: string;
   /** Whether the underlying issue is new or regressed (drives "once per issue"). */
   fresh: boolean;
+  /** The underlying issue is muted: the occurrence is recorded, but no rule sends for it. */
+  muted?: boolean;
 };
 
 const thresholdMs = (t: string) => {
@@ -46,7 +48,9 @@ const testKind = (r: Result) =>
     ? "fail"
     : r.status === "warn"
       ? "warn"
-      : "pass";
+      : r.status === "skipped"
+        ? "skip"
+        : "pass";
 
 /**
  * Evaluations scheduled but not yet finished, so tests can wait for them to land before tearing
@@ -171,7 +175,7 @@ async function evaluateFinishedRun(run: typeof schema.runs.$inferSelect): Promis
   const now = new Date();
   let notified = false;
   for (const rule of rules) {
-    const matching = events.filter((e) => ruleMatches(rule, e, run, jobSlug));
+    const matching = events.filter((e) => !e.muted && ruleMatches(rule, e, run, jobSlug));
     if (matching.length === 0) continue;
     const window = throttleWindowMs(rule.throttle);
     if (window && rule.lastFiredAt && now.getTime() - rule.lastFiredAt.getTime() < window) continue;
@@ -319,6 +323,8 @@ async function collectEvents(run: Run, results: Result[], jobName: string): Prom
   // Issues record the job *name* — the same vocabulary the screens and the seeds use.
   const jobLabel = jobName;
 
+  /** Issues still inside their mute: occurrences are recorded, but no rule sends for them. */
+  const mutedKeys = new Set<string>();
   const upsert = async (input: {
     key: string;
     title: string;
@@ -328,32 +334,43 @@ async function collectEvents(run: Run, results: Result[], jobName: string): Prom
     example: string;
     hint: string;
   }): Promise<{ fresh: boolean; regressed: boolean }> => {
-    const [existing] = await db
-      .select()
-      .from(schema.issues)
-      .where(and(eq(schema.issues.projectId, run.projectId), eq(schema.issues.key, input.key)))
-      .limit(1);
+    // Locked, so two runs reporting the same failure at once count it twice instead of racing.
+    const lockExisting = () =>
+      db
+        .select()
+        .from(schema.issues)
+        .where(and(eq(schema.issues.projectId, run.projectId), eq(schema.issues.key, input.key)))
+        .limit(1)
+        .for("update");
+    let [existing] = await lockExisting();
     if (!existing) {
-      await db.insert(schema.issues).values({
-        workspaceId: run.workspaceId,
-        projectId: run.projectId,
-        key: input.key,
-        title: input.title,
-        kind: input.kind,
-        severity: input.severity,
-        status: "open",
-        count: 1,
-        trend: "00000000000001",
-        firstSeenAt: at,
-        lastSeenAt: at,
-        jobs: [jobLabel],
-        models: input.models,
-        example: input.example,
-        full: input.example,
-        hint: input.hint,
-        occurrences: [occurrence],
-      });
-      return { fresh: true, regressed: false };
+      const inserted = await db
+        .insert(schema.issues)
+        .values({
+          workspaceId: run.workspaceId,
+          projectId: run.projectId,
+          key: input.key,
+          title: input.title,
+          kind: input.kind,
+          severity: input.severity,
+          status: "open",
+          count: 1,
+          trend: "00000000000001",
+          firstSeenAt: at,
+          lastSeenAt: at,
+          jobs: [jobLabel],
+          models: input.models,
+          example: input.example,
+          full: input.example,
+          hint: input.hint,
+          occurrences: [occurrence],
+        })
+        .onConflictDoNothing()
+        .returning({ id: schema.issues.id });
+      if (inserted.length) return { fresh: true, regressed: false };
+      // Another run created it a moment ago: count this occurrence on that issue instead.
+      [existing] = await lockExisting();
+      if (!existing) return { fresh: false, regressed: false };
     }
     const regressed = existing.status === "resolved";
     const trend = `${existing.trend.slice(1)}1`.slice(-14);
@@ -362,6 +379,7 @@ async function collectEvents(run: Run, results: Result[], jobName: string): Prom
       existing.status === "muted" &&
       existing.mutedUntil !== null &&
       existing.mutedUntil.getTime() > at.getTime();
+    if (stillMuted) mutedKeys.add(input.key);
     await db
       .update(schema.issues)
       .set({
@@ -410,6 +428,9 @@ async function collectEvents(run: Run, results: Result[], jobName: string): Prom
   for (const r of results.filter((r) => r.type === "test")) {
     const kind = testKind(r);
     const key = `test:${r.name}`;
+    // A skipped test did not run (usually its model failed): it has not recovered, so an open
+    // issue stays open, and it is not a new failure either.
+    if (kind === "skip") continue;
     if (kind === "pass") {
       await resolveIfOpen(key);
       continue;
@@ -512,5 +533,6 @@ async function collectEvents(run: Run, results: Result[], jobName: string): Prom
       fresh: true,
     });
   }
+  for (const e of events) if (e.issueKey && mutedKeys.has(e.issueKey)) e.muted = true;
   return events;
 }

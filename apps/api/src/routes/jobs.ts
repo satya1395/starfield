@@ -40,7 +40,7 @@ async function loadJobs(projectId: string, workspaceId: string, jobSlug?: string
   const where = jobSlug
     ? and(eq(schema.jobs.projectId, projectId), eq(schema.jobs.slug, jobSlug))
     : eq(schema.jobs.projectId, projectId);
-  const [rows, lastRuns, active, historyRows] = await Promise.all([
+  const [rows, lastRuns, active, historyRows, statsRows] = await Promise.all([
     db
       .select({
         job: schema.jobs,
@@ -98,7 +98,20 @@ async function loadJobs(projectId: string, workspaceId: string, jobSlug?: string
                  and status not in ('running','queued')) t
        where rn <= 30
        order by job_id, rn`),
+    // 30-day statistics over every finished run in the window, not just the 30 the sparkline
+    // shows: an hourly job runs hundreds of times a month.
+    db.execute<StatsRow>(sql`
+      select job_id as "jobId", count(*)::int as runs,
+             count(*) filter (where status = 'failed')::int as failed,
+             percentile_disc(0.5) within group (order by duration_ms)
+               filter (where duration_ms > 0) as "medianMs"
+        from runs
+       where project_id = ${projectId} and job_id is not null
+         and status not in ('running','queued')
+         and coalesce(started_at, created_at) >= now() - interval '30 days'
+       group by job_id`),
   ]);
+  const statsByJob = new Map(statsRows.rows.map((r) => [r.jobId, r]));
   const lastByJob = new Map(lastRuns.map((r) => [r.jobId, r]));
   const runningJobs = new Set(active.map((r) => r.jobId));
   const historyByJob = new Map<string, HistoryRow[]>();
@@ -111,8 +124,15 @@ async function loadJobs(projectId: string, workspaceId: string, jobSlug?: string
     ...r,
     last: lastByJob.get(r.job.id) ?? null,
     running: runningJobs.has(r.job.id),
-    ...jobHistory(historyByJob.get(r.job.id) ?? []),
+    ...jobHistory(historyByJob.get(r.job.id) ?? [], statsByJob.get(r.job.id)),
   }));
+}
+
+interface StatsRow extends Record<string, unknown> {
+  jobId: string;
+  runs: number;
+  failed: number;
+  medianMs: number | string | null;
 }
 
 interface HistoryRow extends Record<string, unknown> {
@@ -130,34 +150,33 @@ const HISTORY_CHAR: Partial<Record<RunStatus, string>> = {
   failed: "f",
 };
 
-/** Sparkline string, 30-day stats and the recent list from a job's newest-first run window. */
-function jobHistory(newestFirst: HistoryRow[]): {
+/**
+ * Sparkline and recent list from a job's newest-first run window (the last 30 runs), and the
+ * 30-day statistics from their own aggregate over every run in those 30 days.
+ */
+function jobHistory(
+  newestFirst: HistoryRow[],
+  stats: StatsRow | undefined,
+): {
   history: string;
   stats: JobStats;
   recent: JobRecentRun[];
   avgMs: number | null;
 } {
-  const since = Date.now() - 30 * 86_400_000;
-  const window = newestFirst.filter((h) => new Date(h.at).getTime() >= since);
-  const failed = window.filter((h) => h.status === "failed").length;
+  const runs = stats?.runs ?? 0;
+  const failed = stats?.failed ?? 0;
   // Median, not mean: one run that sat for hours after the runner lost contact would otherwise
   // make a 30-second job look like a two-hour one.
-  const durations = window
-    .map((h) => h.durationMs)
-    .filter((d): d is number => d !== null && d > 0)
-    .sort((a, b) => a - b);
-  const avgMs = durations.length ? (durations[Math.floor(durations.length / 2)] as number) : null;
+  const avgMs = stats?.medianMs != null ? Number(stats.medianMs) : null;
   return {
     history: [...newestFirst]
       .reverse()
       .map((h) => HISTORY_CHAR[h.status] ?? ".")
       .join(""),
     stats: {
-      runs30d: window.length,
+      runs30d: runs,
       failed30d: failed,
-      successRate30d: window.length
-        ? Math.round(((window.length - failed) / window.length) * 1000) / 10
-        : null,
+      successRate30d: runs ? Math.round(((runs - failed) / runs) * 1000) / 10 : null,
       avgDuration: duration(avgMs),
     },
     recent: newestFirst.slice(0, 5).map((h) => ({
@@ -575,6 +594,21 @@ export const jobRoutes = newRouter<Vars>()
           ),
         )
         .limit(1);
+      // Running a job somewhere other than its own environment goes through the same checks as
+      // saving it there: a probe on another dbt line never builds where lineage is recorded, and
+      // a pull-request job stays in CI. An unknown environment is an error, not a fallback.
+      if (body.environmentSlug && !env) throw notFound("Environment not found");
+      if (env && env.id !== job.environmentId) {
+        assertTriggerEnvironment(job.trigger as JobInput["trigger"], env);
+        probeLineOf(
+          {
+            dbtVersion: job.dbtVersion as JobInput["dbtVersion"],
+            trigger: job.trigger as JobInput["trigger"],
+          },
+          asDbtLine(p.dbtVersion),
+          env,
+        );
+      }
       const commands = body.commands?.length ? body.commands : job.commands;
       const run = await createRun({
         workspaceId: workspace.id,

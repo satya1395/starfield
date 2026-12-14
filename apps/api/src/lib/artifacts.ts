@@ -45,13 +45,28 @@ class S3Store implements ArtifactStore {
     this.client ??= import("@aws-sdk/client-s3").then((m) => new m.S3Client({}));
     return this.client;
   }
+  /**
+   * Streams the body to S3 in parts (multipart upload), so a large artifact never sits whole in
+   * the API's memory; the size is counted as the bytes pass through.
+   */
   async put(key: string, body: ReadableStream<Uint8Array> | Buffer) {
-    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
-    const buf = Buffer.isBuffer(body) ? body : Buffer.from(await new Response(body).arrayBuffer());
-    await (await this.s3()).send(
-      new PutObjectCommand({ Bucket: env.ARTIFACTS_BUCKET, Key: key, Body: buf }),
-    );
-    return buf.length;
+    const { Upload } = await import("@aws-sdk/lib-storage");
+    let size = 0;
+    let stream: Buffer | Readable;
+    if (Buffer.isBuffer(body)) {
+      size = body.length;
+      stream = body;
+    } else {
+      stream = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>);
+      stream.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+      });
+    }
+    await new Upload({
+      client: await this.s3(),
+      params: { Bucket: env.ARTIFACTS_BUCKET, Key: key, Body: stream },
+    }).done();
+    return size;
   }
   async get(key: string) {
     const { GetObjectCommand } = await import("@aws-sdk/client-s3");
