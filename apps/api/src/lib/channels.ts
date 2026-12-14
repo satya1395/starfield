@@ -1,9 +1,8 @@
-import { env } from "../env";
 import { unquote } from "./connections";
 
 /**
  * Alert-channel credentials, stored the same way warehouse credentials are: the row keeps only a
- * reference (`channels.secret_arn`), the value goes to the secret store through `storeSecret`.
+ * reference (`channels.secret_arn`), the value goes to the secret store through `replaceSecret`.
  * The shape is the one `deliver()` reads back and the one OPERATIONS.md documents.
  */
 
@@ -45,9 +44,4 @@ export function channelSecrets(kind: string, secret?: string): Record<string, st
   const key = channelSecretKey(kind);
   const cleaned = typeof secret === "string" ? unquote(secret) : "";
   return key && cleaned ? { [key]: cleaned } : {};
-}
-
-/** Same naming scheme as connections: `<prefix>/<workspace-slug>/<channel-slug>`. */
-export function channelSecretRef(workspaceSlug: string, channelSlug: string): string {
-  return `${env.SECRETS_PREFIX}/${workspaceSlug}/${channelSlug}`;
 }

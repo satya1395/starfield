@@ -242,3 +242,14 @@ export function missingRequiredDetails(d: ConnectionDetails): string[] {
     .filter(([k, v]) => !optional.has(k) && (v === "" || v === undefined))
     .map(([k]) => k);
 }
+
+/**
+ * A connection restricted to some projects (`allowedProjectIds`, project slugs) cannot be attached
+ * to any other. Null means every project in the workspace may use it.
+ */
+export function connectionAllowedFor(
+  conn: { allowedProjectIds: string[] | null },
+  projectSlug: string,
+): boolean {
+  return conn.allowedProjectIds === null || conn.allowedProjectIds.includes(projectSlug);
+}

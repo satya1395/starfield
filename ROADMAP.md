@@ -102,6 +102,7 @@ From an empty AWS account to a running install, and safe upgrades afterwards.
   separation between teams.
 - **Production promotion**: a test job and an approval step before a release reaches production.
 - **Live logs**: logs streamed to the browser instead of polled.
+- **API tokens**: project and workspace tokens for scripts and CI, checked on every request.
 - **Tighter runner security**: one-time tokens so runner containers never hold a shared secret.
 
 ### 8. More choices of infrastructure

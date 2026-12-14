@@ -2199,7 +2199,7 @@ export const AuditEvent = z.object({
   when: z.string(),
   actor: z.string(),
   initials: z.string().nullable(),
-  tag: z.enum(["RUN", "REPO", "JOB", "ACCESS", "ALERT", "CONNECTION", "SETTINGS"]),
+  tag: z.enum(["RUN", "REPO", "JOB", "ACCESS", "ALERT", "CONNECTION", "CHANNEL", "SETTINGS"]),
   text: z.string(),
   project: z.string(),
   source: z.string(),

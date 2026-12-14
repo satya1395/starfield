@@ -9,3 +9,5 @@ export const badRequest = (message: string) => new HTTPException(400, { message 
 export const conflict = (message: string) => new HTTPException(409, { message });
 /** The client speaks a protocol version this API no longer serves. */
 export const upgradeRequired = (message: string) => new HTTPException(426, { message });
+/** A feature that is planned but not built yet: say so instead of pretending to succeed. */
+export const notImplemented = (message: string) => new HTTPException(501, { message });

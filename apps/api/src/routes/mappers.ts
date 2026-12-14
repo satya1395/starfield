@@ -17,6 +17,7 @@ import { scheduleLabel } from "@starfield/fixtures";
 import type { schema } from "../db";
 import { initialsOf } from "../lib/context";
 import { ago, duration } from "../lib/time";
+import { nextRunLabel } from "../scheduler/cron";
 
 type Run = typeof schema.runs.$inferSelect;
 type Job = typeof schema.jobs.$inferSelect;
@@ -149,7 +150,9 @@ export function toJobSummary(
           ? "On next PR"
           : j.trigger === "merge"
             ? "On next merge"
-            : j.nextRunLabel,
+            : j.nextRunAt
+              ? nextRunLabel(j.nextRunAt)
+              : j.nextRunLabel,
     lastRun: last
       ? {
           id: publicRunId(last.number),

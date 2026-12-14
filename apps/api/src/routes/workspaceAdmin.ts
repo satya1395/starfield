@@ -45,9 +45,9 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "../db";
-import { env } from "../env";
-import { channelSecretRef, channelSecrets } from "../lib/channels";
+import { channelSecrets } from "../lib/channels";
 import {
+  connectionAllowedFor,
   missingRequiredDetails,
   parseDetails,
   pickSecrets,
@@ -55,6 +55,7 @@ import {
 } from "../lib/connections";
 import { queueConnectionTest, toConnectionTest } from "../lib/connectionTests";
 import {
+  ALL_PROJECTS,
   type AppContext,
   initialsOf,
   requireUser,
@@ -62,11 +63,12 @@ import {
   requireWorkspaceAdmin,
 } from "../lib/context";
 import { installationToken, repositoryReachable } from "../lib/github";
-import { badRequest, conflict, forbidden, notFound } from "../lib/http";
+import { badRequest, conflict, forbidden, notFound, notImplemented } from "../lib/http";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { assertCanCreateProject, planOf, SAMPLE_SECRET } from "../lib/plan";
-import { resolveSecret, storeSecret } from "../lib/secrets";
+import { newSecretRef, replaceSecret, resolveSecret } from "../lib/secrets";
 import { ago } from "../lib/time";
+import { cronOf, dueAt, nextRunLabel } from "../scheduler/cron";
 import { toConnectionSummary, toWorkspaceMember } from "./mappers";
 import { newInviteToken } from "./onboarding";
 
@@ -503,6 +505,25 @@ export const workspaceAdminRoutes = newRouter<Vars>()
             `${input.repo} is not reachable through the installation on ${installation.accountLogin}. Add it to the installation on GitHub and try again.`,
           );
       }
+      // Every environment names a real connection this project may use; nothing falls back to
+      // another warehouse.
+      const conns = await db
+        .select()
+        .from(schema.connections)
+        .where(
+          and(
+            eq(schema.connections.workspaceId, workspace.id),
+            ne(schema.connections.secretArn, SAMPLE_SECRET),
+          ),
+        );
+      const connFor = new Map<string, (typeof conns)[number]>();
+      for (const e of input.environments) {
+        const conn = conns.find((x) => x.slug === e.connectionId);
+        if (!conn) throw badRequest(`Unknown connection "${e.connectionId}" for ${e.name}`);
+        if (!connectionAllowedFor(conn, input.name))
+          throw badRequest(`Connection ${conn.name} is not available to project ${input.name}`);
+        connFor.set(e.connectionId, conn);
+      }
       const [p] = await db
         .insert(schema.projects)
         .values({
@@ -522,19 +543,10 @@ export const workspaceAdminRoutes = newRouter<Vars>()
         })
         .returning();
       if (!p) throw badRequest("Could not create project");
-      const conns = await db
-        .select()
-        .from(schema.connections)
-        .where(
-          and(
-            eq(schema.connections.workspaceId, workspace.id),
-            ne(schema.connections.secretArn, SAMPLE_SECRET),
-          ),
-        );
       const envInputs = await Promise.all(
         input.environments.map(async (e) => {
           if (e.kind !== "ci") return e;
-          const conn = conns.find((x) => x.slug === e.connectionId) ?? conns[0];
+          const conn = connFor.get(e.connectionId);
           if (!conn) return e;
           return { ...e, schema: await ciSchemaFor(workspace.id, p.slug, conn.id, e.schema) };
         }),
@@ -543,7 +555,7 @@ export const workspaceAdminRoutes = newRouter<Vars>()
         .insert(schema.environments)
         .values(
           envInputs.map((e) => {
-            const conn = conns.find((x) => x.slug === e.connectionId) ?? conns[0];
+            const conn = connFor.get(e.connectionId);
             return {
               workspaceId: workspace.id,
               projectId: p.id,
@@ -562,6 +574,8 @@ export const workspaceAdminRoutes = newRouter<Vars>()
         )
         .returning();
       if (input.job) {
+        const expr = cronOf(input.job.trigger, input.job.cron);
+        const nextAt = expr ? dueAt(expr, new Date()) : null;
         const prod = envRows.find((e) => e.kind === "production") ?? envRows[0];
         await db.insert(schema.jobs).values({
           workspaceId: workspace.id,
@@ -574,7 +588,9 @@ export const workspaceAdminRoutes = newRouter<Vars>()
           cron: input.job.cron,
           notifyChannelIds: input.job.channelIds,
           generateDocs: input.docs,
-          nextRunLabel: "Tomorrow 06:00",
+          // A real timestamp; the label is formatted from it whenever it is read.
+          nextRunAt: nextAt,
+          nextRunLabel: nextAt ? nextRunLabel(nextAt) : "",
         });
       }
       await db.insert(schema.repositories).values({
@@ -643,9 +659,11 @@ export const workspaceAdminRoutes = newRouter<Vars>()
       const missing = missingRequiredDetails(input.details);
       if (missing.length) throw badRequest(`Missing ${missing.join(", ")}`);
       const cols = summaryColumns(input.details);
-      const secretArn = `${env.SECRETS_PREFIX}/${workspace.slug}/${slug}`;
       const secrets = input.secrets ? pickSecrets(input.details.type, input.secrets) : {};
       const hasSecrets = Object.keys(secrets).length > 0;
+      const secretArn = hasSecrets
+        ? await replaceSecret(workspace.id, "connection", null, secrets)
+        : newSecretRef(workspace.id, "connection");
       const [cn] = await db
         .insert(schema.connections)
         .values({
@@ -667,7 +685,6 @@ export const workspaceAdminRoutes = newRouter<Vars>()
         })
         .returning();
       if (!cn) throw badRequest("Could not create connection");
-      if (hasSecrets) await storeSecret(secretArn, secrets);
       await db.insert(schema.auditEvents).values({
         workspaceId: workspace.id,
         actorUserId: user.id,
@@ -727,10 +744,14 @@ export const workspaceAdminRoutes = newRouter<Vars>()
       if (input.details)
         Object.assign(patch, { details: input.details }, summaryColumns(input.details));
       const secrets = input.secrets ? pickSecrets(cn.type, input.secrets) : {};
-      if (Object.keys(secrets).length) {
+      // A local DuckDB file has no credentials to store.
+      if (Object.keys(secrets).length && cn.secretArn !== "local://duckdb") {
         // Blank fields keep their stored value: merge over the existing secret.
         const existing = (await resolveSecret(cn.secretArn).catch(() => null)) ?? {};
-        await storeSecret(cn.secretArn, { ...existing, ...secrets });
+        patch.secretArn = await replaceSecret(workspace.id, "connection", cn.secretArn, {
+          ...existing,
+          ...secrets,
+        });
         patch.credentialsSetAt = new Date();
         patch.credentialsSetBy = user.name;
         await db.insert(schema.auditEvents).values({
@@ -1123,6 +1144,38 @@ export const workspaceAdminRoutes = newRouter<Vars>()
                 .limit(1)
             )[0]
           : undefined;
+      /**
+       * Before members are demoted or deactivated: only an owner may touch an owner, and at least
+       * one active owner must remain. The workspace row is locked first, so two owners demoting
+       * each other at the same moment are applied one after the other and the second is refused.
+       */
+      const guardOwners = async (affected: string[]) => {
+        const targets = affected.length ? affected : [user.id];
+        await db
+          .select({ id: schema.workspaces.id })
+          .from(schema.workspaces)
+          .where(eq(schema.workspaces.id, workspace.id))
+          .for("update");
+        const activeOwners = and(
+          eq(schema.memberships.workspaceId, workspace.id),
+          eq(schema.memberships.role, "owner"),
+          isNull(schema.memberships.deprovisionedAt),
+        );
+        const [owners] = await db
+          .select({ n: count() })
+          .from(schema.memberships)
+          .where(activeOwners);
+        const [hit] = await db
+          .select({ n: count() })
+          .from(schema.memberships)
+          .where(and(activeOwners, inArray(schema.memberships.userId, targets)));
+        if ((hit?.n ?? 0) === 0) return;
+        requireOwner(membership, "Only an owner can change or deactivate an owner");
+        if ((owners?.n ?? 0) - (hit?.n ?? 0) < 1)
+          throw conflict(
+            "A workspace must keep at least one owner. Promote someone else to owner first.",
+          );
+      };
       switch (body.action) {
         case "set_role": {
           const role = body.role;
@@ -1131,46 +1184,7 @@ export const workspaceAdminRoutes = newRouter<Vars>()
           // owner, and demoting anyone who is one, needs the owner role itself.
           if (role === "owner")
             requireOwner(membership, "Only an owner can promote someone to owner");
-          if (role !== "owner") {
-            const [demotedOwners] = await db
-              .select({ n: count() })
-              .from(schema.memberships)
-              .where(
-                and(
-                  eq(schema.memberships.workspaceId, workspace.id),
-                  eq(schema.memberships.role, "owner"),
-                  inArray(schema.memberships.userId, ids.length ? ids : [user.id]),
-                ),
-              );
-            if ((demotedOwners?.n ?? 0) > 0)
-              requireOwner(membership, "Only an owner can change an owner's role");
-          }
-          if (role !== "owner") {
-            // Refuse the demotion that would leave the workspace with no owner.
-            const [owners] = await db
-              .select({ n: count() })
-              .from(schema.memberships)
-              .where(
-                and(
-                  eq(schema.memberships.workspaceId, workspace.id),
-                  eq(schema.memberships.role, "owner"),
-                ),
-              );
-            const [demoted] = await db
-              .select({ n: count() })
-              .from(schema.memberships)
-              .where(
-                and(
-                  eq(schema.memberships.workspaceId, workspace.id),
-                  eq(schema.memberships.role, "owner"),
-                  inArray(schema.memberships.userId, ids.length ? ids : [user.id]),
-                ),
-              );
-            if ((owners?.n ?? 0) - (demoted?.n ?? 0) < 1)
-              throw conflict(
-                "A workspace must keep at least one owner. Promote someone else to owner first.",
-              );
-          }
+          if (role !== "owner") await guardOwners(ids);
           for (const id of ids)
             if (id !== user.id)
               await db
@@ -1185,6 +1199,7 @@ export const workspaceAdminRoutes = newRouter<Vars>()
           break;
         }
         case "deactivate":
+          await guardOwners(ids.filter((id) => id !== user.id));
           for (const id of ids)
             if (id !== user.id)
               await db
@@ -1246,7 +1261,12 @@ export const workspaceAdminRoutes = newRouter<Vars>()
           const [r] = await db
             .select()
             .from(schema.accessRequests)
-            .where(eq(schema.accessRequests.id, body.requestId ?? ""))
+            .where(
+              and(
+                eq(schema.accessRequests.workspaceId, workspace.id),
+                eq(schema.accessRequests.id, body.requestId ?? ""),
+              ),
+            )
             .limit(1);
           if (!r) break;
           if (body.action === "approve") {
@@ -1288,7 +1308,14 @@ export const workspaceAdminRoutes = newRouter<Vars>()
               });
             }
           }
-          await db.delete(schema.accessRequests).where(eq(schema.accessRequests.id, r.id));
+          await db
+            .delete(schema.accessRequests)
+            .where(
+              and(
+                eq(schema.accessRequests.workspaceId, workspace.id),
+                eq(schema.accessRequests.id, r.id),
+              ),
+            );
           break;
         }
         case "invite": {
@@ -1345,7 +1372,7 @@ export const workspaceAdminRoutes = newRouter<Vars>()
                 ]
               : g.mappings.filter((m) => m.project !== body.project);
           await db.update(schema.groups).set({ mappings }).where(eq(schema.groups.id, g.id));
-          if (body.project !== "all projects") {
+          if (body.project !== ALL_PROJECTS) {
             const p = await projectBySlug(body.project);
             if (p) {
               await db
@@ -1454,9 +1481,11 @@ export const workspaceAdminRoutes = newRouter<Vars>()
       const { workspace, user } = c.get("tenant");
       const input = ChannelInput.parse(await c.req.json());
       const slug = `ch_${Date.now().toString(36)}`;
-      const secretArn = channelSecretRef(workspace.slug, slug);
       const secrets = channelSecrets(input.kind, input.secret);
       const hasSecret = Object.keys(secrets).length > 0;
+      const secretArn = hasSecret
+        ? await replaceSecret(workspace.id, "channel", null, secrets)
+        : newSecretRef(workspace.id, "channel");
       const [ch] = await getDb()
         .insert(schema.channels)
         .values({
@@ -1470,7 +1499,6 @@ export const workspaceAdminRoutes = newRouter<Vars>()
         })
         .returning();
       if (!ch) throw badRequest("Could not create channel");
-      if (hasSecret) await storeSecret(secretArn, secrets);
       await getDb()
         .insert(schema.auditEvents)
         .values({
@@ -1735,20 +1763,12 @@ export const workspaceAdminRoutes = newRouter<Vars>()
               .set({ security: { ...settings.security, [body.key]: body.value } })
               .where(eq(schema.workspaceSettings.workspaceId, workspace.id));
           break;
-        case "create_token": {
-          const token = `dbtw_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-          await db.insert(schema.apiTokens).values({
-            workspaceId: workspace.id,
-            projectId: null,
-            name: body.tokenName?.trim() || "New token",
-            prefix: `${token.slice(0, 9)}…`,
-            scope: body.tokenScope ?? "projects:read",
-            expiresAt: body.tokenExpiryDays
-              ? new Date(Date.now() + body.tokenExpiryDays * 86_400_000)
-              : null,
-          });
-          return c.json({ ok: true, token });
-        }
+        case "create_token":
+          // Tokens would be shown once but could never authenticate: no request path reads them
+          // yet. Refuse until token authentication ships (ROADMAP, milestone 7).
+          throw notImplemented(
+            "API tokens are not available yet. They are planned; see the roadmap.",
+          );
         case "revoke_token":
           if (body.tokenId)
             await db

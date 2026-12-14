@@ -17,6 +17,7 @@ import {
 import { minutes } from "@starfield/fixtures";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
+import { connectionAllowedFor } from "../lib/connections";
 import { queueConnectionTest } from "../lib/connectionTests";
 import {
   type AppContext,
@@ -26,11 +27,11 @@ import {
   requireUser,
   requireWorkspace,
 } from "../lib/context";
-import { badRequest, notFound } from "../lib/http";
+import { badRequest, notFound, notImplemented } from "../lib/http";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { assertCanAddEnvironment, SAMPLE_SECRET } from "../lib/plan";
 import { ago } from "../lib/time";
-import { cronOf } from "../scheduler/cron";
+import { cronOf, nextRunLabel } from "../scheduler/cron";
 import { longDate, publicRunId, toRunListItem } from "./mappers";
 
 type Vars = AppContext["var"];
@@ -280,6 +281,8 @@ export const projectSettingsRoutes = newRouter<Vars>()
         )
         .limit(1);
       if (!conn || conn.secretArn === SAMPLE_SECRET) throw badRequest("Unknown connection");
+      if (!connectionAllowedFor(conn, p.slug))
+        throw badRequest(`Connection ${conn.name} is not available to this project`);
       await assertLineageFlag(null, input.kind, input.contributesToLineage);
       const [e] = await db
         .insert(schema.environments)
@@ -330,6 +333,8 @@ export const projectSettingsRoutes = newRouter<Vars>()
         )
         .limit(1);
       if (!conn || conn.secretArn === SAMPLE_SECRET) throw badRequest("Unknown connection");
+      if (!connectionAllowedFor(conn, p.slug))
+        throw badRequest(`Connection ${conn.name} is not available to this project`);
       const [before] = await db
         .select()
         .from(schema.environments)
@@ -389,10 +394,16 @@ export const projectSettingsRoutes = newRouter<Vars>()
           ? await db
               .select()
               .from(schema.connections)
-              .where(inArray(schema.connections.id, [...ids]))
+              .where(
+                and(
+                  eq(schema.connections.workspaceId, workspace.id),
+                  inArray(schema.connections.id, [...ids]),
+                ),
+              )
           : [];
         for (const cn of conns) {
           if (body.action === "test" && cn.slug !== body.connectionId) continue;
+          if (!connectionAllowedFor(cn, p.slug)) continue;
           await queueConnectionTest(cn, c.get("user").name);
         }
       }
@@ -433,7 +444,8 @@ export const projectSettingsRoutes = newRouter<Vars>()
         // Promoting a non-contributing environment would make a probe's build authoritative over
         // `models`; turn the flag on first.
         const target = envs.find((e) => e.slug === body.id);
-        if (target && !target.contributesToLineage) throw badRequest(PRODUCTION_CONTRIBUTES);
+        if (!target) throw notFound("Environment not found");
+        if (!target.contributesToLineage) throw badRequest(PRODUCTION_CONTRIBUTES);
         for (const e of envs) {
           const kind =
             e.slug === body.id ? "production" : e.kind === "production" ? "custom" : e.kind;
@@ -718,18 +730,24 @@ export const projectSettingsRoutes = newRouter<Vars>()
               .where(eq(schema.projects.id, p.id));
           break;
         case "add_member": {
-          const [u] = await db
-            .select()
-            .from(schema.users)
-            .where(eq(schema.users.id, body.memberId ?? ""))
+          // Only someone who is already a member of this workspace can be given a project grant.
+          const [m] = await db
+            .select({ userId: schema.memberships.userId })
+            .from(schema.memberships)
+            .where(
+              and(
+                eq(schema.memberships.workspaceId, workspace.id),
+                eq(schema.memberships.userId, body.memberId ?? ""),
+              ),
+            )
             .limit(1);
-          if (u)
-            await db.insert(schema.projectGrants).values({
-              workspaceId: workspace.id,
-              projectId: p.id,
-              userId: u.id,
-              role: (body.role as "admin" | "developer" | "viewer") ?? "developer",
-            });
+          if (!m) throw badRequest("That person is not a member of this workspace");
+          await db.insert(schema.projectGrants).values({
+            workspaceId: workspace.id,
+            projectId: p.id,
+            userId: m.userId,
+            role: (body.role as "admin" | "developer" | "viewer") ?? "developer",
+          });
           break;
         }
         case "set_role":
@@ -768,18 +786,12 @@ export const projectSettingsRoutes = newRouter<Vars>()
               .set({ prefs: { ...membership.prefs, [body.key]: Boolean(body.value) } })
               .where(eq(schema.memberships.id, membership.id));
           break;
-        case "create_token": {
-          const token = `dbtp_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-          await db.insert(schema.apiTokens).values({
-            workspaceId: workspace.id,
-            projectId: p.id,
-            name: body.tokenName?.trim() || "New token",
-            prefix: `${token.slice(0, 9)}…`,
-            scope: body.tokenScope ?? "runs:write",
-            expiresAt: new Date(Date.now() + (body.tokenExpiryDays ?? 90) * 86_400_000),
-          });
-          return c.json({ ok: true, token });
-        }
+        case "create_token":
+          // Tokens would be shown once but could never authenticate: no request path reads them
+          // yet. Refuse until token authentication ships (ROADMAP, milestone 7).
+          throw notImplemented(
+            "API tokens are not available yet. They are planned; see the roadmap.",
+          );
         case "revoke_token":
           if (body.tokenId)
             await db
@@ -796,6 +808,17 @@ export const projectSettingsRoutes = newRouter<Vars>()
             .where(eq(schema.projects.id, p.id));
           break;
         case "delete":
+          if (p.sample) throw badRequest("The sample project cannot be deleted");
+          // Jobs, environments, runs, tokens and grants go with it (foreign keys cascade).
+          await db.delete(schema.projects).where(eq(schema.projects.id, p.id));
+          await db.insert(schema.auditEvents).values({
+            workspaceId: workspace.id,
+            actorUserId: user.id,
+            actorLabel: user.name,
+            tag: "SETTINGS",
+            text: `Deleted project ${p.name}`,
+            projectSlug: p.slug,
+          });
           break;
       }
       return c.json({ ok: true });
@@ -817,7 +840,7 @@ export const projectSettingsRoutes = newRouter<Vars>()
     async (c) => {
       const p = c.get("project");
       const { workspace } = c.get("tenant");
-      const envSlug = c.req.query("env") ?? "prod";
+      const requested = c.req.query("env");
       const db = getDb();
       const envRows = await db
         .select({
@@ -833,12 +856,16 @@ export const projectSettingsRoutes = newRouter<Vars>()
           ),
         )
         .where(eq(schema.environments.projectId, p.id));
-      const selected = envRows.find((r) => r.env.slug === envSlug);
+      // Without `env`, Home shows whichever environment is production now, whatever its slug.
+      const selected = requested
+        ? envRows.find((r) => r.env.slug === requested)
+        : envRows.find((r) => r.env.kind === "production");
       if (!selected) throw notFound("Environment not found");
       const env = selected.env;
       const conn = selected.conn;
+      // Production's view also counts its pull-request builds.
       const scopeIds = envRows
-        .filter((r) => r.env.slug === envSlug || (envSlug === "prod" && r.env.kind === "ci"))
+        .filter((r) => r.env.id === env.id || (env.kind === "production" && r.env.kind === "ci"))
         .map((r) => r.env.id);
 
       const [lastRuns, jobRows, attentionRows] = await Promise.all([
@@ -1037,7 +1064,13 @@ export const projectSettingsRoutes = newRouter<Vars>()
             .map((r) => ({
               id: r.job.slug,
               name: r.job.name,
-              next: !r.job.enabled ? "Paused" : r.running ? "Running now" : r.job.nextRunLabel,
+              next: !r.job.enabled
+                ? "Paused"
+                : r.running
+                  ? "Running now"
+                  : r.job.nextRunAt
+                    ? nextRunLabel(r.job.nextRunAt)
+                    : r.job.nextRunLabel,
               cron:
                 r.job.trigger === "merge"
                   ? "webhook: github push"

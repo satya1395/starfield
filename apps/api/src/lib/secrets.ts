@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ConnectionType } from "@starfield/contracts";
+import { afterCommit } from "../db";
 import { env, isProd } from "../env";
 import { parseDetails, profileFromDetails } from "./connections";
 import { SAMPLE_SECRET } from "./plan";
@@ -78,6 +80,60 @@ export async function storeSecret(ref: string, value: Record<string, unknown>): 
         Description: "starfield warehouse/channel credentials",
       }),
     );
+  }
+}
+
+/**
+ * A fresh reference for one credential write, built from immutable IDs only: a renamed workspace
+ * or a reused connection name can never point two rows at the same secret.
+ */
+export function newSecretRef(workspaceId: string, kind: "connection" | "channel"): string {
+  return `${env.SECRETS_PREFIX}/${workspaceId}/${kind}-${randomUUID()}`;
+}
+
+/**
+ * Saves credentials so that the database and the secret store cannot disagree. The value goes to
+ * a new reference before the transaction commits, and the caller stores that reference on the
+ * row. If the request rolls back, the row still points at the old, untouched secret and the new
+ * one is an orphan nothing reads; once it commits, the old secret is deleted.
+ * Returns the reference to store.
+ */
+export async function replaceSecret(
+  workspaceId: string,
+  kind: "connection" | "channel",
+  previous: string | null,
+  value: Record<string, unknown>,
+): Promise<string> {
+  const ref = newSecretRef(workspaceId, kind);
+  await storeSecret(ref, value);
+  if (previous && previous !== ref)
+    afterCommit(() => {
+      deleteSecret(previous).catch((e) =>
+        console.error(`could not delete replaced secret ${previous}:`, (e as Error).message),
+      );
+    });
+  return ref;
+}
+
+/** Removes a secret; a missing one is not an error. Secrets Manager keeps it for 7 days. */
+export async function deleteSecret(ref: string): Promise<void> {
+  cache.delete(ref);
+  if (!ref || ref === "local://duckdb" || ref === SAMPLE_SECRET) return;
+  if (!isProd) {
+    const map = readDevMap();
+    if (!(ref in map)) return;
+    delete map[ref];
+    writeFileSync(devFile(), `${JSON.stringify(map, null, 2)}\n`);
+    return;
+  }
+  const { DeleteSecretCommand, ResourceNotFoundException, SecretsManagerClient } = await import(
+    "@aws-sdk/client-secrets-manager"
+  );
+  sm = sm ?? new SecretsManagerClient({});
+  try {
+    await sm.send(new DeleteSecretCommand({ SecretId: ref, RecoveryWindowInDays: 7 }));
+  } catch (e) {
+    if (!(e instanceof ResourceNotFoundException)) throw e;
   }
 }
 
