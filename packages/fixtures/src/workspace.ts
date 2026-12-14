@@ -813,15 +813,18 @@ export function billingPage(): BillingPage {
   };
 }
 
-/** A trial a week in: what the sidebar meter and Billing render in the mock API. */
+/**
+ * The default plan of a self-hosted install, as the mock API serves it: no trial and no limits,
+ * so the sidebar shows no meter. Trials are an optional setting (`NEW_WORKSPACE_PLAN=trial`).
+ */
 export function workspacePlan(): WorkspacePlan {
   return {
-    plan: "trial",
-    trial: { daysLeft: 23, endsOn: "Oct 4", expired: false },
-    computeMinutes: { used: 12, limit: 100 },
-    projects: { used: 1, limit: 1 },
-    repositories: { used: 1, limit: 3 },
-    environments: { used: 2, limit: 4 },
+    plan: "team",
+    trial: null,
+    computeMinutes: { used: 412, limit: null },
+    projects: { used: 3, limit: null },
+    repositories: { used: 3, limit: null },
+    environments: { used: 7, limit: null },
   };
 }
 

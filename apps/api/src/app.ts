@@ -4,9 +4,12 @@ import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { authRoutes } from "./auth/routes";
 import { noteRequestError, requestLog } from "./lib/requestLog";
+import { jobRoutes } from "./routes/jobs";
 import { onboardingRoutes } from "./routes/onboarding";
 import { projectSettingsRoutes } from "./routes/projectSettings";
 import { projectRoutes } from "./routes/projects";
+import { runnerRoutes } from "./routes/runner";
+import { runRoutes } from "./routes/runs";
 import { workspaceRoutes } from "./routes/workspace";
 import { workspaceAdminRoutes } from "./routes/workspaceAdmin";
 
@@ -59,8 +62,11 @@ export function createApp() {
   app.route("/", onboardingRoutes);
   app.route("/", workspaceRoutes);
   app.route("/", projectRoutes);
+  app.route("/", jobRoutes);
+  app.route("/", runRoutes);
   app.route("/", projectSettingsRoutes);
   app.route("/", workspaceAdminRoutes);
+  app.route("/", runnerRoutes);
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",

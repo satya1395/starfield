@@ -29,6 +29,11 @@ credentials or runs.
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Planned |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
+| 9 | AI assistance through MCP | Point your own LLM at your projects' lineage, runs and failures to write models and fix failures | Planned |
+| 10 | Ask questions no pipeline was built for | An assistant answers a new question by composing dbt SQL over your models in a sandbox, with a budget, and says how far to trust the answer | Planned |
+| 11 | Remember what was asked | Answers are kept per team and reused until a model they depend on is rebuilt | Planned |
+| 12 | Grow the project from real questions | An answer people keep using becomes a tested dbt model, proposed as a pull request for a human to review | Planned |
+| 13 | Governed metrics and agent cost | Ask for metrics by name through dbt's semantic layer; see what assistants cost each team | Planned |
 
 Milestones 1 to 6 make up version 1.0. They are built in this order, backend first, and each
 one works on its own before the next starts.
@@ -112,6 +117,65 @@ From an empty AWS account to a running install, and safe upgrades afterwards.
 - The metadata database on Amazon RDS inside your own account instead of Neon.
 - Compute-minute reports per team, for chargeback.
 
+### Toward an agentic data layer (milestones 9–13)
+
+Today an AI assistant that works with data starts every session from nothing: it does not know
+which models exist, what they mean, whether they are healthy, or what was already asked, and a
+question nobody built a pipeline for has no safe way to be answered. starfield already holds most
+of what an assistant needs: lineage, compiled SQL, run and test history, open issues, owners, and
+a tenant boundary per team. Milestones 9 to 13 make that knowledge usable by assistants, one
+step at a time. Each step is useful on its own.
+
+Throughout:
+- Teams bring their own LLM and client; starfield provides the tools and the guardrails.
+- An assistant acts with the caller's own project roles, never more.
+- The warehouse runs every query; starfield adds no query engine.
+- An assistant never merges a pull request or writes to production schemas; a person does.
+
+### 9. AI assistance through MCP
+
+Needs API tokens (milestone 7), which the MCP server authenticates with.
+
+- **Context over MCP (first, alone)**: a read-only MCP server on the API, behind the same guards
+  as the console. Tools to search and describe models, follow lineage, and read runs, logs and
+  open issues, with a trust status per model computed from its last build, tests, freshness and
+  issues. No warehouse access, so no new risk.
+- **Write models with context**: the assistant sees the project's existing models, sources,
+  tests and conventions, so what it writes fits the project.
+- **Investigate and fix failures**: from a failed run, the assistant gets the failing model or
+  test, the error, the logs and what changed since the last good run, then proposes a fix as a
+  pull request through the GitHub App.
+
+### 10. Ask questions no pipeline was built for
+
+- A **sandbox** environment kind: a least-privilege warehouse role, schemas that expire, and a
+  budget per session; above it, a person approves.
+- **Ad-hoc runs**: the assistant writes SQL with `ref()` over existing models, and the runner
+  executes it with `dbt show --inline`. Because dbt compiles it, every answer knows which
+  models it used.
+- **Every answer says how far to trust it**: governed (an existing model or metric), derived
+  (new SQL over healthy models) or exploratory, with the health and freshness of what it read.
+- Every statement is tagged, so its warehouse cost is attributed to the team and the session.
+
+### 11. Remember what was asked
+
+- Questions and answers are stored per workspace, under the same row-level security.
+- An answer is reused until a model it depends on is rebuilt, so there is nothing to expire by
+  hand.
+- Teams mark answers right or wrong, and see in the console what assistants have been asked.
+
+### 12. Grow the project from real questions
+
+- An answer that keeps being reused and accepted becomes a candidate model.
+- starfield proposes it as a pull request with tests and documentation. The project's usual
+  checks run, and a person reviews and merges it.
+
+### 13. Governed metrics and agent cost
+
+- Ingest dbt semantic models and metrics, so assistants ask for a metric by name and get the
+  governed number through MetricFlow.
+- Cost per answer and per team, for chargeback of assistant use.
+
 ## Good first contributions
 
 - Paging for the Connections list and filtering for the audit log, done on the server.
@@ -132,3 +196,7 @@ Off by default; a company using starfield internally does not need them.
 
 - A hosted version of starfield.
 - Running tools other than dbt.
+- A chat interface or an agent runtime: teams bring their own.
+- A query engine, a data catalog, or a SQL firewall: the warehouse runs queries and its grants
+  decide what a sandbox may read.
+- Letting an assistant merge its own pull requests or write to production schemas.

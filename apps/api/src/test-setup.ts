@@ -59,3 +59,16 @@ if (process.env.TEST_DATABASE_URL) {
 
 // The request log would print one line per test request; tests that want it install their own sink.
 import("./lib/requestLog").then((m) => m.setRequestLogSinkForTests(() => {}));
+
+// A finished run schedules an alert evaluation for after the response is sent; a test
+// that then deletes its workspace in afterAll/afterEach would otherwise race it, printing a
+// foreign-key error. Every test file's own teardown runs after this drain, so it can delete
+// fixtures without waiting on the evaluation itself.
+// The import is deferred to inside the hook (not done here at setup time) so it does not force
+// `../db` and `./env` to load before a test file's own `beforeAll` has set env vars env.ts only
+// reads once, at import time (see auth/callback.test.ts).
+const { afterEach } = await import("vitest");
+afterEach(async () => {
+  const { drainAlertEvaluations } = await import("./alerts/evaluate");
+  await drainAlertEvaluations();
+});
