@@ -1,11 +1,16 @@
 # starfield
 
-**The open-source dbt platform you run in your own cloud.** Connect a Git repository and a
-warehouse, schedule jobs, and follow runs, logs, test results, source freshness and alerts. One
-install serves every data team in the company, each in its own workspace with its own projects,
-credentials and members.
+| Category | Badges |
+|---|---|
+| License | [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) |
+| Build | [![CI](https://github.com/satya1395/starfield/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/satya1395/starfield/actions/workflows/ci.yml) [![CodeQL](https://github.com/satya1395/starfield/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/satya1395/starfield/actions/workflows/codeql.yml) |
+| Stack | ![Node 22](https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white) ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white) ![PostgreSQL 16](https://img.shields.io/badge/postgres-16-4169E1?logo=postgresql&logoColor=white) ![dbt 1.9–1.12](https://img.shields.io/badge/dbt-1.9%E2%80%931.12-FF694B?logo=dbt&logoColor=white) |
 
-## Why
+**starfield** is the open-source dbt platform you run in your own cloud.
+
+Connect a Git repository and a warehouse, schedule jobs, and follow runs, logs, test results,
+source freshness and alerts. One install serves every data team in the company, each in its own
+workspace with its own projects, credentials and members.
 
 dbt gives a team a command-line tool. Running it in production still takes a scheduler, a place
 for warehouse credentials, a record of what ran and what broke, checks on pull requests, and
@@ -13,8 +18,29 @@ alerts. Companies either assemble that from an orchestrator, a secrets manager a
 their credentials to a hosted service. starfield is that layer as one install inside your own
 account, built so that one team's project can never reach another team's credentials or data.
 
-How it is put together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The reasoning, the options
-weighed and the running cost: [docs/DECISIONS.md](docs/DECISIONS.md).
+**Table of contents**
+
+- [Project focus](#project-focus)
+- [Status](#status)
+- [FAQ](#faq)
+- [How this is built](#how-this-is-built)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Project focus
+
+starfield is for a company where many data teams run dbt and someone has to keep it safe and
+consistent: a platform team, or the first data engineer who will become one.
+
+- **Many teams, one install.** Each team works in its own workspace; the database itself keeps
+  workspaces apart.
+- **Any common warehouse.** Snowflake, BigQuery, Databricks, Redshift, Postgres and DuckDB,
+  side by side in one install.
+- **Your cloud, your data.** It runs in your own AWS account. Credentials, code and results
+  never leave it.
+
+starfield runs dbt and nothing else. It is not a general workflow orchestrator; if a pipeline
+needs steps beyond dbt, run starfield jobs from your orchestrator or trigger them from CI.
 
 ## Status
 
