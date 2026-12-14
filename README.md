@@ -6,6 +6,11 @@
 | Build | [![CI](https://github.com/satya1395/starfield/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/satya1395/starfield/actions/workflows/ci.yml) [![CodeQL](https://github.com/satya1395/starfield/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/satya1395/starfield/actions/workflows/codeql.yml) |
 | Stack | ![Node 22](https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white) ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white) ![PostgreSQL 16](https://img.shields.io/badge/postgres-16-4169E1?logo=postgresql&logoColor=white) ![dbt 1.9–1.12](https://img.shields.io/badge/dbt-1.9%E2%80%931.12-FF694B?logo=dbt&logoColor=white) |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/starfield-logo-dark.png">
+  <img src="docs/img/starfield-logo.png" alt="starfield" width="480">
+</picture>
+
 **starfield** is the open-source dbt platform you run in your own cloud.
 
 Connect a Git repository and a warehouse, schedule jobs, and follow runs, logs, test results,
