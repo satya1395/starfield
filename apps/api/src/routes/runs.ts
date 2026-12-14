@@ -14,7 +14,7 @@ import {
   RunTestsTab,
   StepLogs,
 } from "@starfield/contracts";
-import { and, asc, desc, eq, gt, inArray, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, max, sql } from "drizzle-orm";
 import { afterCommit, getDb, schema } from "../db";
 import {
   type AppContext,

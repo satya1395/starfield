@@ -124,9 +124,10 @@ export async function deliver(channel: Channel, msg: AlertMessage): Promise<Deli
           );
           return { ok: true, detail: `sent to ${to}` };
         }
-        // No transport configured (local dev): the message goes to the API log.
+        // No transport configured (local dev): the API log notes that an email would have gone out,
+        // and nothing else from the message, so no run details or links end up in logs.
         console.info(
-          `[alerts] email → ${to}\n  ${msg.severity.toUpperCase()}: ${msg.title}\n  ${msg.body}\n  ${msg.url}`,
+          `[alerts] email → ${to} (${msg.severity}, rule ${msg.rule}); no EMAIL_FROM set`,
         );
         return { ok: true, detail: `logged for ${to} (set EMAIL_FROM to send via SES)` };
       }
