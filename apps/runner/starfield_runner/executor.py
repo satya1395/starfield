@@ -1,6 +1,7 @@
 """Executes one claimed run: workspace → steps → results → artifacts → finish."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -85,8 +86,38 @@ def redact_secrets(text: str, token: str | None) -> str:
     """Never let a token — the spec's, or one baked into a remote URL — reach a log line."""
     if token:
         text = text.replace(token, "***")
-    # A URL git echoes back can carry credentials we did not put there.
-    return re.sub(r"(https?://)[^/\s@]+@", r"\1***@", text)
+    # A URL can carry credentials we did not put there: one git echoes back, or a warehouse
+    # connection string in a dbt error (postgres://user:password@host/db).
+    return re.sub(r"\b([a-z][a-z0-9+.-]*://)[^/\s@]+@", r"\1***@", text, flags=re.I)
+
+
+# Profile fields that hold credentials (dbt's names across the supported adapters).
+PROFILE_SECRET_KEYS = (
+    "password", "token", "private_key", "private_key_passphrase", "motherduck_token",
+    "client_secret", "access_token", "refresh_token", "keyfile_json",
+)
+
+
+def run_secrets(spec: dict) -> list[str]:
+    """Every value of this run that must never reach a log line: secret variables, the profile's
+    credentials and the clone token. Longest first, so a secret containing another is masked
+    whole. Very short values are left alone: masking "1" would mangle every line."""
+    values = [spec.get("envVars", {}).get(k) for k in spec.get("secretEnvKeys", [])]
+    profile = spec.get("environment", {}).get("profile", {})
+    for key in PROFILE_SECRET_KEYS:
+        v = profile.get(key)
+        values.append(json.dumps(v) if isinstance(v, dict) else v)
+    values.append((spec.get("repo") or {}).get("token"))
+    found = {v for v in values if isinstance(v, str) and len(v) >= 4}
+    # A multi-line secret (a private key) also appears one line at a time.
+    found |= {line.strip() for v in list(found) for line in v.splitlines() if len(line.strip()) >= 8}
+    return sorted(found, key=len, reverse=True)
+
+
+def mask(text: str, secrets: list[str]) -> str:
+    for s in secrets:
+        text = text.replace(s, "***")
+    return redact_secrets(text, None)
 
 
 def sample_profile(profile: dict, workdir: Path) -> dict:
@@ -115,6 +146,7 @@ class RunContext:
         limit = spec.get("timeoutSeconds")
         self.deadline = time.monotonic() + limit if limit else None
         self.timed_out = threading.Event()
+        self.secrets = run_secrets(spec)
         self._stop = threading.Event()
         self._hb = threading.Thread(target=self._heartbeat_loop, daemon=True)
 
@@ -140,6 +172,10 @@ class RunContext:
     def emit(self, step: int, lines: list[LogLine]) -> None:
         if not lines:
             return
+        # One place for every line: dbt's, git's and the runner's own notes. dbt prints what a
+        # macro logs, and an error can echo a connection URL, so nothing is stored unmasked.
+        for line in lines:
+            line.msg = mask(line.msg, self.secrets)
         self.all_lines.extend(lines)
         self.api.logs(self.run_id, step, [l.as_payload() for l in lines])
 
@@ -240,6 +276,32 @@ class RunContext:
         env["DBT_USE_COLORS"] = "false"
         return env
 
+    # --- child processes -----------------------------------------------------
+    def _stop_child(self, proc: subprocess.Popen) -> None:
+        """Asks the child to stop (dbt cancels its warehouse queries on SIGINT), then kills it."""
+        if proc.poll() is not None:
+            return
+        proc.send_signal(signal.SIGINT)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+    def _watch(self, proc: subprocess.Popen) -> threading.Thread:
+        """Stops the child on cancel or timeout whether or not it is printing anything: a
+        warehouse query can block for hours without a line of output."""
+
+        def watch() -> None:
+            while proc.poll() is None:
+                if self.cancel.wait(0.5):
+                    self._stop_child(proc)
+                    return
+
+        t = threading.Thread(target=watch, daemon=True)
+        t.start()
+        return t
+
     def _run_plain(
         self,
         step: int,
@@ -251,8 +313,15 @@ class RunContext:
     ) -> None:
         """Runs git and streams its output. A failure ends in one ERROR line saying why:
         git writes the reason to stderr at INFO level, which the banner would never find."""
-        proc = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
-        output = redact_secrets(proc.stdout + proc.stderr, token)
+        proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self._watch(proc)
+        try:
+            out, _ = proc.communicate()
+        finally:
+            self._stop_child(proc)
+        if self.cancel.is_set():
+            raise Cancelled()
+        output = redact_secrets(out or "", token)
         for line in output.splitlines():
             self.note(step, line)
         if proc.returncode != 0:
@@ -271,36 +340,52 @@ class RunContext:
         if "--threads" not in args and len(args) > 1 and args[1] in threaded:
             args += ["--threads", str(self.spec["environment"]["threads"])]
         proc = subprocess.Popen(args, cwd=self.project_dir, env=self._env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        self._watch(proc)
         batch: list[LogLine] = []
         last_flush = time.monotonic()
         assert proc.stdout is not None
-        for raw in proc.stdout:
-            line = parse_line(raw)
-            if line:
-                batch.append(line)
-            if len(batch) >= 50 or time.monotonic() - last_flush > 0.3:
-                self.emit(step, batch)
-                batch = []
-                last_flush = time.monotonic()
-            if self.cancel.is_set():
-                proc.send_signal(signal.SIGINT)
-                try:
-                    proc.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                self.emit(step, batch)
-                raise Cancelled()
-        self.emit(step, batch)
-        return proc.wait()
+        try:
+            for raw in proc.stdout:
+                line = parse_line(raw)
+                if line:
+                    batch.append(line)
+                if len(batch) >= 50 or time.monotonic() - last_flush > 0.3:
+                    self.emit(step, batch)
+                    batch = []
+                    last_flush = time.monotonic()
+            self.emit(step, batch)
+            code = proc.wait()
+        finally:
+            # Whatever went wrong here (a log request out of retries included), dbt must not
+            # outlive the step: it would keep writing to the warehouse after the run ended.
+            self._stop_child(proc)
+        if self.cancel.is_set():
+            raise Cancelled()
+        return code
 
-    def upload_artifacts(self, step: int, with_run_results: bool = True) -> None:
+    # --- outputs -------------------------------------------------------------
+    def target_files(self) -> dict[str, tuple[int, int] | None]:
+        """What `target/` holds before a command, to tell its own outputs from older ones."""
+        target = self.project_dir / "target"
+        out: dict[str, tuple[int, int] | None] = {}
+        for name in ARTIFACT_NAMES:
+            st = (target / name).stat() if (target / name).is_file() else None
+            out[name] = (st.st_mtime_ns, st.st_size) if st else None
+        return out
+
+    def written_since(self, before: dict[str, tuple[int, int] | None]) -> set[str]:
+        """The files the last command wrote. `dbt debug` or `deps` leave the previous command's
+        run_results.json in place, and reporting it again would count those tests twice."""
+        return {name for name, sig in self.target_files().items() if sig is not None and sig != before.get(name)}
+
+    def upload_artifacts(self, step: int, written: set[str], with_run_results: bool = True) -> None:
         """Uploads this step's target/ files. `dbt docs generate` rewrites run_results.json with
         its own (empty) results, so a docs job used to store the docs step's copy instead of the
         build's — the artifact the user downloads has to be the one that matches the run's
         results. The catalog and manifest the docs step produces still go up."""
         target = self.project_dir / "target"
         for name in ARTIFACT_NAMES:
-            if name == "run_results.json" and not with_run_results:
+            if name not in written or (name == "run_results.json" and not with_run_results):
                 continue
             path = target / name
             if path.is_file():
@@ -309,9 +394,11 @@ class RunContext:
                 except ApiError as e:
                     self.note(step, f"Could not upload {name}: {e}", "WARN")
 
-    def report_results(self, step: int) -> dict:
+    def report_results(self, step: int, written: set[str]) -> dict:
         target = self.project_dir / "target"
-        nodes = load_run_results(target) + load_sources(target)
+        nodes = (load_run_results(target) if "run_results.json" in written else []) + (
+            load_sources(target) if "sources.json" in written else []
+        )
         self.api.results(self.run_id, step, nodes)
         self.step_nodes.append(nodes)
         return summarize(nodes)
@@ -324,7 +411,6 @@ def execute(api: ApiClient, cfg: Config, spec: dict) -> None:
     status = "succeeded"
     summary = ""
     failure_detail = ""
-    warnings = 0
     started = time.monotonic()
     failed_at: int | None = None
     try:
@@ -342,23 +428,23 @@ def execute(api: ApiClient, cfg: Config, spec: dict) -> None:
                     ctx.prepare_workspace(index)
                     api.step(ctx.run_id, index, state="pass", sub=f"{spec['repo']['fullName']} @ {spec['repo']['branch']}", seconds=time.monotonic() - t0)
                     continue
+                before = ctx.target_files()
                 code = ctx.run_dbt(index, ctx._without_state_flags(index, command))
-                if ctx.cancel.is_set():  # cancel arrived while dbt was finishing
-                    raise Cancelled()
+                written = ctx.written_since(before)
                 # `docs generate` rewrites run_results.json with every node again; only its catalog matters.
                 docs_step = command.startswith("dbt docs")
-                step_summary = ctx.report_results(index) if not docs_step else summarize([])
-                ctx.upload_artifacts(index, with_run_results=not docs_step)
+                step_summary = ctx.report_results(index, written) if not docs_step else summarize([])
+                ctx.upload_artifacts(index, written, with_run_results=not docs_step)
                 if code != 0:
                     failed_at = index
-                    sub = describe(step_summary) if step_summary["models"] or step_summary["tests"] else f"exited with code {code}"
+                    sub = describe(step_summary) if step_summary["models"] or step_summary["tests"] or step_summary["sources"] else f"exited with code {code}"
                     failure_detail = step_summary["first_error"] if step_summary["model_errors"] else ""
-                    api.step(ctx.run_id, index, state="fail", sub=sub, errors=max(1, step_summary["test_fail"] + step_summary["model_errors"]), warnings=step_summary["test_warn"], seconds=time.monotonic() - t0)
+                    errors = step_summary["test_fail"] + step_summary["model_errors"] + step_summary["source_error"]
+                    api.step(ctx.run_id, index, state="fail", sub=sub, errors=max(1, errors), warnings=step_summary["warnings"], seconds=time.monotonic() - t0)
                     ctx.note(index, f'Step "{name}" exited with code {code}', "ERROR")
                 else:
-                    warnings += step_summary["test_warn"]
                     sub = describe(step_summary)
-                    api.step(ctx.run_id, index, state="pass", sub=sub, warnings=step_summary["test_warn"], seconds=time.monotonic() - t0)
+                    api.step(ctx.run_id, index, state="pass", sub=sub, warnings=step_summary["warnings"], seconds=time.monotonic() - t0)
             except Cancelled:
                 if ctx.timed_out.is_set():
                     api.step(ctx.run_id, index, state="fail", sub="Timed out", errors=1, seconds=time.monotonic() - t0)
@@ -385,15 +471,29 @@ def execute(api: ApiClient, cfg: Config, spec: dict) -> None:
             elif totals["test_fail"]:
                 summary = f"{totals['models']} models · {totals['test_fail']} tests failed"
         else:
+            # Counted from the merged nodes: a warning test run by two commands is one warning.
+            warnings = totals["warnings"]
             status = "warning" if warnings else "succeeded"
-            summary = f"{totals['models']} models · {totals['tests']} tests" + (f" · {warnings} warnings" if warnings else "")
+            parts = [f"{totals['models']} models", f"{totals['tests']} tests"]
+            if totals["sources"]:
+                parts.append(f"{totals['sources']} sources")
+            if warnings:
+                parts.append(f"{warnings} warning{'s' if warnings != 1 else ''}")
+            summary = " · ".join(parts)
     except Cancelled:
         if ctx.timed_out.is_set():
             status = "failed"
-            summary = f"timed out after {round(spec['timeoutSeconds'] / 60)} min"
+            limit = spec["timeoutSeconds"]
+            summary = f"timed out after {round(limit / 60)} min" if limit >= 60 else f"timed out after {limit} s"
         else:
             status = "cancelled"
             summary = "cancelled by user"
+    except Exception as e:  # noqa: BLE001
+        # Anything that escaped a step (the API out of retries while reporting one, say) means
+        # the remaining commands never ran: the run must not finish as succeeded.
+        status = "failed"
+        summary = f"runner error: {mask(str(e), ctx.secrets) or type(e).__name__}"[:180]
+        print(f"[runner] run #{spec['number']} stopped by an error: {summary}")
     finally:
         ctx.stop()
         try:

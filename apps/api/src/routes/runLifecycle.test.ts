@@ -299,6 +299,8 @@ describe("what the runner is sent", () => {
     expect(spec.environment.profile.threads).toBe(2);
     expect(spec.timeoutSeconds).toBe(90 * 60);
     expect(spec.envVars).toEqual({ PLAIN: "visible", API_KEY: "lifecycle-secret-value" });
+    // The runner masks these values in every log line it stores.
+    expect(spec.secretEnvKeys).toEqual(["API_KEY"]);
   });
 
   it("fails the spec when a secret variable has no value", async () => {

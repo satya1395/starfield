@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import subprocess
+
+from _fake_proc import FakePopen
 from pathlib import Path
 
 from starfield_runner.config import Config
@@ -43,13 +45,13 @@ def _context(tmp_path: Path, token: str | None) -> tuple[RunContext, _Api]:
 
 
 def _fake_git(monkeypatch, seen: list[list[str]]):
-    def run(args, cwd=None, capture_output=False, text=False):  # noqa: ANN001, ANN202
+    def popen(args, cwd=None, **kw):  # noqa: ANN001, ANN003, ANN202
         seen.append(list(args))
         Path(args[-1]).mkdir(parents=True, exist_ok=True)
         # git itself echoes the remote it was given, which is how a token leaks into a log.
-        return subprocess.CompletedProcess(args, 0, stdout=f"Cloning into {args[-2]}\n", stderr="")
+        return FakePopen(args, f"Cloning into {args[-2]}\n", 0)
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", popen)
 
 
 def test_spec_token_wins_over_the_environment(monkeypatch, tmp_path: Path) -> None:

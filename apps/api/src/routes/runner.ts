@@ -455,6 +455,7 @@ export async function buildSpec(id: string): Promise<RunSpec> {
   // Secret variables are stored as secret references and resolved only into this spec, which
   // goes to the one runner that claimed the run and is never stored or logged.
   const envVars: Record<string, string> = {};
+  const secretEnvKeys: string[] = [];
   for (const v of vars) {
     if (!v.secret) {
       envVars[v.key] = v.value;
@@ -468,6 +469,7 @@ export async function buildSpec(id: string): Promise<RunSpec> {
     if (value === undefined)
       throw badRequest(`Secret variable ${v.key} has no value in the secret store`);
     envVars[v.key] = value;
+    secretEnvKeys.push(v.key);
   }
   // `{number}` in a CI environment's schema is the pull request's number, so every push to the
   // same pull request rebuilds one schema; a run without one falls back to its own. The profile
@@ -508,6 +510,7 @@ export async function buildSpec(id: string): Promise<RunSpec> {
     timeoutSeconds: job ? timeoutSeconds(job.timeout) : null,
     steps: steps.map((s) => ({ index: s.index, name: s.name, command: s.command })),
     envVars,
+    secretEnvKeys,
     generateDocs: job?.generateDocs ?? false,
     defer: job?.defer ?? false,
     // Served under this run's own token; the API resolves the production artifact server-side.

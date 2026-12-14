@@ -57,12 +57,12 @@ def test_docs_step_does_not_overwrite_the_builds_run_results(tmp_path: Path):
     # The build step: real results, and the manifest it compiled.
     (target / "run_results.json").write_bytes(b'{"results": ["the build"]}')
     (target / "manifest.json").write_bytes(b'{"nodes": {}}')
-    ctx.upload_artifacts(4)
+    ctx.upload_artifacts(4, {"run_results.json", "manifest.json"})
 
     # `dbt docs generate` rewrites run_results.json and adds the catalog.
     (target / "run_results.json").write_bytes(b'{"results": []}')
     (target / "catalog.json").write_bytes(b'{"nodes": {}}')
-    ctx.upload_artifacts(5, with_run_results=False)
+    ctx.upload_artifacts(5, {"run_results.json", "catalog.json"}, with_run_results=False)
 
     assert api.stored("run_results.json") == b'{"results": ["the build"]}'
     # Everything the docs step does produce still goes up.
@@ -73,5 +73,5 @@ def test_docs_step_does_not_overwrite_the_builds_run_results(tmp_path: Path):
 def test_a_normal_step_still_uploads_run_results(tmp_path: Path):
     ctx, api = _context(tmp_path)
     (ctx.project_dir / "target" / "run_results.json").write_bytes(b'{"results": [1]}')
-    ctx.upload_artifacts(3)
+    ctx.upload_artifacts(3, {"run_results.json"})
     assert api.stored("run_results.json") == b'{"results": [1]}'

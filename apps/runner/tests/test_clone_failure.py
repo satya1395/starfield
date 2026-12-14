@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import subprocess
+
+from _fake_proc import FakePopen
 from pathlib import Path
 
 import pytest
@@ -40,10 +42,10 @@ def _context(tmp_path: Path, branch: str = "main") -> tuple[RunContext, _Api]:
 
 
 def _failing_git(monkeypatch, stderr: str, code: int = 128) -> None:
-    def run(args, cwd=None, capture_output=False, text=False):  # noqa: ANN001, ANN202
-        return subprocess.CompletedProcess(args, code, stdout="", stderr=stderr)
+    def popen(args, cwd=None, **kw):  # noqa: ANN001, ANN003, ANN202
+        return FakePopen(args, stderr, code)
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", popen)
 
 
 def _errors(api: _Api) -> list[str]:

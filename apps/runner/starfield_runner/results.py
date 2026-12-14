@@ -86,6 +86,7 @@ def load_sources(target: Path) -> list[dict]:
 def summarize(nodes: list[dict]) -> dict:
     models = [n for n in nodes if n["type"] in ("model", "seed", "snapshot")]
     tests = [n for n in nodes if n["type"] == "test"]
+    sources = [n for n in nodes if n["type"] == "source"]
     errored = [n for n in models if n["status"] not in ("success", "pass", "skipped")]
     first = errored[0] if errored else None
     return {
@@ -99,6 +100,11 @@ def summarize(nodes: list[dict]) -> dict:
         "tests_skipped": sum(1 for n in tests if n["status"] == "skipped"),
         "test_fail": sum(1 for n in tests if n["status"] in ("fail", "error", "runtime_error")),
         "test_warn": sum(1 for n in tests if n["status"] == "warn"),
+        # `dbt source freshness`: a stale source is a warning, an overdue one an error.
+        "sources": len(sources),
+        "source_warn": sum(1 for n in sources if n["status"] == "warn"),
+        "source_error": sum(1 for n in sources if n["status"] in ("error", "runtime_error")),
+        "warnings": sum(1 for n in tests + sources if n["status"] == "warn"),
         # First failing model and the first meaningful line of its message, for summaries.
         "first_error": (
             f"{first['name']}: {next((l.strip() for l in str(first.get('message') or '').splitlines() if l.strip() and not l.strip().startswith('Runtime Error')), 'error')}"
@@ -139,4 +145,11 @@ def describe(s: dict) -> str:
         if s["tests_skipped"]:
             detail.append(f"{s['tests_skipped']} skipped")
         parts.append(f"{s['tests']} tests" + (f": {', '.join(detail)}" if detail else " passed"))
+    if s["sources"]:
+        late = []
+        if s["source_warn"]:
+            late.append(f"{s['source_warn']} stale")
+        if s["source_error"]:
+            late.append(f"{s['source_error']} error")
+        parts.append(f"{s['sources']} sources" + (f": {', '.join(late)}" if late else " fresh"))
     return " · ".join(parts) or "Done"
