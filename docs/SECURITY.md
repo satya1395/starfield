@@ -95,6 +95,27 @@ synth-only `dedicated` stage; `devLogin` is `false` for every stage (`config.ts:
 - The observability stack forwards their state changes to the SNS topic through an EventBridge
   rule by alarm name (`observability-stack.ts:64-80`).
 
+### Requests to URLs users enter
+
+Alert channels make the API send requests to URLs a workspace admin chose. Every such request goes
+through `apps/api/src/lib/outbound.ts`, so a channel cannot be used to reach services inside the
+network the API runs in (server-side request forgery):
+
+- HTTPS only, and no credentials in the URL. Known services are fixed to their own hosts: Slack to
+  `hooks.slack.com`, PagerDuty to `events.pagerduty.com`.
+- The host is resolved first and every address it returns must be public. Private, loopback,
+  link-local (including the cloud metadata endpoint `169.254.169.254`), carrier-grade NAT,
+  multicast and reserved ranges are refused, for IPv4, IPv6, and IPv4 written as IPv6.
+- The connection goes to the address that was checked, so a DNS answer that changes between the
+  check and the request (rebinding) cannot redirect it.
+- Redirects are not followed. Only the status code is kept; the response is read up to 64 KB and
+  discarded, so a delivery result never shows an internal page.
+- `ALERT_ALLOWED_PRIVATE_HOSTS` (comma-separated host names, empty by default) lets the operator
+  allow named internal hosts. Workspace admins cannot change it.
+
+A network-level layer, such as security-group egress rules or an egress proxy, is planned with the
+AWS deployment.
+
 ### Open
 
 - ECS runner tasks still receive the shared runner token as an environment secret; see

@@ -98,6 +98,11 @@ const Env = z.object({
   SMTP_URL: z.string().default(""),
   /** Verified SES sender; when set, email channels send through SESv2 instead of the console. */
   EMAIL_FROM: z.string().default(""),
+  /**
+   * Host names alert webhooks may reach even though they resolve to internal addresses
+   * (comma-separated). Empty by default: alerts go to public hosts only (lib/outbound.ts).
+   */
+  ALERT_ALLOWED_PRIVATE_HOSTS: z.string().default(""),
   /** poll = a long-lived runner polls claim (dev); ecs = one Fargate task per queued run. */
   RUNNER_LAUNCH: z.enum(["poll", "ecs"]).default("poll"),
   RUNNER_CLUSTER: z.string().default(""),

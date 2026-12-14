@@ -1,4 +1,5 @@
 import { env } from "../env";
+import { postJson } from "../lib/outbound";
 import { resolveSecret } from "../lib/secrets";
 
 export type AlertMessage = {
@@ -17,19 +18,12 @@ type Channel = { kind: string; name: string; target: string; secretArn: string }
 
 export type DeliveryOutcome = { ok: boolean; detail: string };
 
-const timeoutMs = 8000;
 // biome-ignore lint/suspicious/noExplicitAny: SDK type only exists after the lazy import.
 let ses: any = null;
 
-async function post(url: string, body: unknown, headers: Record<string, string> = {}) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new Error(`${res.status} ${await res.text().catch(() => "")}`.trim());
-}
+/** Where each known service may be reached; generic webhooks may go to any public host. */
+const SLACK_HOSTS = ["hooks.slack.com"];
+const PAGERDUTY_URL = "https://events.pagerduty.com/v2/enqueue";
 
 const secretString = (secret: Record<string, unknown> | null, ...keys: string[]) => {
   for (const k of keys) {
@@ -52,52 +46,64 @@ export async function deliver(channel: Channel, msg: AlertMessage): Promise<Deli
         const url = secretString(secret, "webhookUrl", "url");
         if (!url) return { ok: false, detail: "no Slack webhook URL configured for this channel" };
         const emoji = msg.severity === "error" ? "🔴" : msg.severity === "warning" ? "🟠" : "🔵";
-        await post(url, {
-          text: `${emoji} ${msg.title}`,
-          blocks: [
-            {
-              type: "section",
-              text: { type: "mrkdwn", text: `${emoji} *${msg.title}*\n${msg.body}` },
-            },
-            {
-              type: "context",
-              elements: [
-                {
-                  type: "mrkdwn",
-                  text: `${msg.project} · rule *${msg.rule}* · <${msg.url}|Open run>`,
-                },
-              ],
-            },
-          ],
-        });
+        await postJson(
+          url,
+          {
+            text: `${emoji} ${msg.title}`,
+            blocks: [
+              {
+                type: "section",
+                text: { type: "mrkdwn", text: `${emoji} *${msg.title}*\n${msg.body}` },
+              },
+              {
+                type: "context",
+                elements: [
+                  {
+                    type: "mrkdwn",
+                    text: `${msg.project} · rule *${msg.rule}* · <${msg.url}|Open run>`,
+                  },
+                ],
+              },
+            ],
+          },
+          { allowedHosts: SLACK_HOSTS },
+        );
         return { ok: true, detail: `posted to ${channel.name}` };
       }
       case "pagerduty": {
         const routingKey = secretString(secret, "routingKey", "integrationKey");
         if (!routingKey) return { ok: false, detail: "no PagerDuty routing key configured" };
-        await post("https://events.pagerduty.com/v2/enqueue", {
-          routing_key: routingKey,
-          event_action: "trigger",
-          dedup_key: msg.key,
-          payload: {
-            summary: msg.title,
-            source: `starfield/${msg.project}`,
-            severity:
-              msg.severity === "error" ? "error" : msg.severity === "warning" ? "warning" : "info",
-            custom_details: { body: msg.body, rule: msg.rule },
+        await postJson(
+          PAGERDUTY_URL,
+          {
+            routing_key: routingKey,
+            event_action: "trigger",
+            dedup_key: msg.key,
+            payload: {
+              summary: msg.title,
+              source: `starfield/${msg.project}`,
+              severity:
+                msg.severity === "error"
+                  ? "error"
+                  : msg.severity === "warning"
+                    ? "warning"
+                    : "info",
+              custom_details: { body: msg.body, rule: msg.rule },
+            },
+            links: [{ href: msg.url, text: "Open run" }],
           },
-          links: [{ href: msg.url, text: "Open run" }],
-        });
+          { allowedHosts: ["events.pagerduty.com"] },
+        );
         return { ok: true, detail: `triggered ${channel.name}` };
       }
       case "webhook": {
         const url = secretString(secret, "url", "webhookUrl") ?? channel.target;
-        if (!/^https?:\/\//.test(url)) return { ok: false, detail: "channel has no https URL" };
         const headers: Record<string, string> = {};
         const token = secretString(secret, "token", "bearer");
         if (token) headers.authorization = `Bearer ${token}`;
-        await post(url, { id: msg.key, ...msg, sentAt: new Date().toISOString() }, headers);
-        return { ok: true, detail: `posted to ${url}` };
+        await postJson(url, { id: msg.key, ...msg, sentAt: new Date().toISOString() }, { headers });
+        // The host only: a webhook URL can carry a token in its path or query.
+        return { ok: true, detail: `posted to ${new URL(url).hostname}` };
       }
       case "email": {
         const to = channel.name;
