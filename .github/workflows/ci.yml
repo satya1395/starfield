@@ -69,7 +69,7 @@ jobs:
         id: test
         run: |
           set -o pipefail
-          pnpm turbo run test 2>&1 | tee test.log
+          pnpm turbo run test --log-prefix=task 2>&1 | tee test.log
         env:
           TEST_DATABASE_URL: ${{ steps.branch.outputs.db_url || env.LOCAL_DATABASE_URL }}
       - name: Count tests per package

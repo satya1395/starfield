@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import { currentUser } from "../auth/session";
 import { getDb, schema, withTenant } from "../db";
@@ -58,6 +58,9 @@ export const requireWorkspace: MiddlewareHandler<{ Variables: Vars }> = async (c
 
 const roleRank = { viewer: 0, developer: 1, admin: 2 } as const;
 
+/** The group-mapping target that means every project in the workspace, current and future. */
+export const ALL_PROJECTS = "all projects";
+
 /**
  * Resolves `:project` (slug) inside the tenant and computes the caller's project role.
  * Workspace owners/admins inherit admin; members need a direct grant or a group grant.
@@ -86,6 +89,23 @@ export const requireProject: MiddlewareHandler<{ Variables: Vars }> = async (c, 
       const applies =
         g.userId === user.id || (g.groupName !== null && membership.groups.includes(g.groupName));
       if (applies && (!role || roleRank[g.role] > roleRank[role])) role = g.role;
+    }
+    // A group mapped to "all projects" has no grant rows (it covers projects created later
+    // too), so its role comes from the mapping itself.
+    if (membership.groups.length) {
+      const mapped = await db
+        .select({ mappings: schema.groups.mappings })
+        .from(schema.groups)
+        .where(
+          and(
+            eq(schema.groups.workspaceId, workspace.id),
+            inArray(schema.groups.name, membership.groups),
+          ),
+        );
+      for (const g of mapped)
+        for (const m of g.mappings)
+          if (m.project === ALL_PROJECTS && (!role || roleRank[m.role] > roleRank[role]))
+            role = m.role;
     }
   }
   if (!role)

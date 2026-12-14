@@ -5,8 +5,10 @@ import { ZodError } from "zod";
 import { authRoutes } from "./auth/routes";
 import { noteRequestError, requestLog } from "./lib/requestLog";
 import { onboardingRoutes } from "./routes/onboarding";
+import { projectSettingsRoutes } from "./routes/projectSettings";
 import { projectRoutes } from "./routes/projects";
 import { workspaceRoutes } from "./routes/workspace";
+import { workspaceAdminRoutes } from "./routes/workspaceAdmin";
 
 export const VERSION = "0.1.0";
 
@@ -57,6 +59,8 @@ export function createApp() {
   app.route("/", onboardingRoutes);
   app.route("/", workspaceRoutes);
   app.route("/", projectRoutes);
+  app.route("/", projectSettingsRoutes);
+  app.route("/", workspaceAdminRoutes);
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",
