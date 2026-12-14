@@ -1,0 +1,843 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
+    "dbt_version": "1.9.11",
+    "generated_at": "2026-09-10T06:00:12.000000Z",
+    "project_name": "acme_analytics",
+    "adapter_type": "duckdb"
+  },
+  "nodes": {
+    "seed.acme_analytics.raw_customers": {
+      "unique_id": "seed.acme_analytics.raw_customers",
+      "name": "raw_customers",
+      "resource_type": "seed",
+      "package_name": "acme_analytics",
+      "path": "raw_customers.csv",
+      "original_file_path": "seeds/raw_customers.csv",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "raw_customers",
+      "description": "",
+      "columns": {},
+      "tags": [],
+      "config": {
+        "enabled": true,
+        "materialized": "seed",
+        "tags": [],
+        "meta": {}
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": []
+      },
+      "raw_code": "",
+      "compiled_code": "",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "seed.acme_analytics.raw_orders": {
+      "unique_id": "seed.acme_analytics.raw_orders",
+      "name": "raw_orders",
+      "resource_type": "seed",
+      "package_name": "acme_analytics",
+      "path": "raw_orders.csv",
+      "original_file_path": "seeds/raw_orders.csv",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "raw_orders",
+      "description": "",
+      "columns": {},
+      "tags": [],
+      "config": {
+        "enabled": true,
+        "materialized": "seed",
+        "tags": [],
+        "meta": {}
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": []
+      },
+      "raw_code": "",
+      "compiled_code": "",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "seed.acme_analytics.raw_payments": {
+      "unique_id": "seed.acme_analytics.raw_payments",
+      "name": "raw_payments",
+      "resource_type": "seed",
+      "package_name": "acme_analytics",
+      "path": "raw_payments.csv",
+      "original_file_path": "seeds/raw_payments.csv",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "raw_payments",
+      "description": "",
+      "columns": {},
+      "tags": [],
+      "config": {
+        "enabled": true,
+        "materialized": "seed",
+        "tags": [],
+        "meta": {}
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": []
+      },
+      "raw_code": "",
+      "compiled_code": "",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "model.acme_analytics.stg_customers": {
+      "unique_id": "model.acme_analytics.stg_customers",
+      "name": "stg_customers",
+      "resource_type": "model",
+      "package_name": "acme_analytics",
+      "path": "staging/stg_customers.sql",
+      "original_file_path": "models/staging/stg_customers.sql",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "stg_customers",
+      "description": "",
+      "columns": {
+        "customer_id": {
+          "name": "customer_id",
+          "description": "Primary key.",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "first_name": {
+          "name": "first_name",
+          "description": "",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        },
+        "last_name": {
+          "name": "last_name",
+          "description": "",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        }
+      },
+      "tags": [],
+      "config": {
+        "enabled": true,
+        "materialized": "view",
+        "tags": [],
+        "meta": {}
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["seed.acme_analytics.raw_customers"]
+      },
+      "raw_code": "select * from {{ ref('raw_customers') }}",
+      "compiled_code": "select * from \"analytics\".\"prod\".\"raw_customers\"",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "model.acme_analytics.stg_orders": {
+      "unique_id": "model.acme_analytics.stg_orders",
+      "name": "stg_orders",
+      "resource_type": "model",
+      "package_name": "acme_analytics",
+      "path": "staging/stg_orders.sql",
+      "original_file_path": "models/staging/stg_orders.sql",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "stg_orders",
+      "description": "",
+      "columns": {
+        "order_id": {
+          "name": "order_id",
+          "description": "Primary key.",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "description": "",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "order_date": {
+          "name": "order_date",
+          "description": "",
+          "meta": {},
+          "data_type": "date",
+          "tags": []
+        },
+        "status": {
+          "name": "status",
+          "description": "",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        }
+      },
+      "tags": [],
+      "config": {
+        "enabled": true,
+        "materialized": "view",
+        "tags": [],
+        "meta": {}
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["seed.acme_analytics.raw_orders"]
+      },
+      "raw_code": "select * from {{ ref('raw_orders') }}",
+      "compiled_code": "select * from \"analytics\".\"prod\".\"raw_orders\"",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "model.acme_analytics.stg_payments": {
+      "unique_id": "model.acme_analytics.stg_payments",
+      "name": "stg_payments",
+      "resource_type": "model",
+      "package_name": "acme_analytics",
+      "path": "staging/stg_payments.sql",
+      "original_file_path": "models/staging/stg_payments.sql",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "stg_payments",
+      "description": "",
+      "columns": {
+        "payment_id": {
+          "name": "payment_id",
+          "description": "Primary key.",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "order_id": {
+          "name": "order_id",
+          "description": "",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "payment_method": {
+          "name": "payment_method",
+          "description": "",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        },
+        "amount": {
+          "name": "amount",
+          "description": "",
+          "meta": {},
+          "data_type": "decimal",
+          "tags": []
+        }
+      },
+      "tags": [],
+      "config": {
+        "enabled": true,
+        "materialized": "view",
+        "tags": [],
+        "meta": {}
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["seed.acme_analytics.raw_payments", "source.acme_analytics.stripe.payments"]
+      },
+      "raw_code": "select * from {{ ref('raw_payments') }}",
+      "compiled_code": "select * from \"analytics\".\"prod\".\"raw_payments\"",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "model.acme_analytics.orders": {
+      "unique_id": "model.acme_analytics.orders",
+      "name": "orders",
+      "resource_type": "model",
+      "package_name": "acme_analytics",
+      "path": "marts/orders.sql",
+      "original_file_path": "models/marts/orders.sql",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "orders",
+      "description": "One row per order with the payment total.",
+      "columns": {
+        "order_id": {
+          "name": "order_id",
+          "description": "Primary key.",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "description": "Customer who placed the order.",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "order_date": {
+          "name": "order_date",
+          "description": "Date the order was placed.",
+          "meta": {},
+          "data_type": "date",
+          "tags": []
+        },
+        "status": {
+          "name": "status",
+          "description": "placed / shipped / completed / return_pending / returned",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        },
+        "amount": {
+          "name": "amount",
+          "description": "Total paid across methods.",
+          "meta": {},
+          "data_type": "decimal",
+          "tags": []
+        }
+      },
+      "tags": ["nightly"],
+      "config": {
+        "enabled": true,
+        "materialized": "table",
+        "tags": ["nightly"],
+        "meta": {
+          "owner": "Analytics Engineering"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_orders", "model.acme_analytics.stg_payments"]
+      },
+      "raw_code": "with orders as (select * from {{ ref('stg_orders') }}),\npayments as (select * from {{ ref('stg_payments') }}),\norder_payments as (\n    select order_id, sum(amount) as amount\n    from payments\n    group by order_id\n)\nselect\n    orders.order_id,\n    orders.customer_id,\n    orders.order_date,\n    orders.status,\n    coalesce(order_payments.amount, 0) as amount\nfrom orders\nleft join order_payments using (order_id)",
+      "compiled_code": "with orders as (select * from \"analytics\".\"prod\".\"stg_orders\"),\npayments as (select * from \"analytics\".\"prod\".\"stg_payments\"),\norder_payments as (\n    select order_id, sum(amount) as amount\n    from payments\n    group by order_id\n)\nselect\n    orders.order_id,\n    orders.customer_id,\n    orders.order_date,\n    orders.status,\n    coalesce(order_payments.amount, 0) as amount\nfrom orders\nleft join order_payments using (order_id)",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "model.acme_analytics.customers": {
+      "unique_id": "model.acme_analytics.customers",
+      "name": "customers",
+      "resource_type": "model",
+      "package_name": "acme_analytics",
+      "path": "marts/customers.sql",
+      "original_file_path": "models/marts/customers.sql",
+      "database": "analytics",
+      "schema": "prod",
+      "alias": "customers",
+      "description": "One row per customer with order history.",
+      "columns": {
+        "customer_id": {
+          "name": "customer_id",
+          "description": "Primary key.",
+          "meta": {},
+          "data_type": "integer",
+          "tags": []
+        },
+        "first_name": {
+          "name": "first_name",
+          "description": "",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        },
+        "last_name": {
+          "name": "last_name",
+          "description": "",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        },
+        "email": {
+          "name": "email",
+          "description": "Required for lifecycle marketing joins.",
+          "meta": {},
+          "data_type": "varchar",
+          "tags": []
+        }
+      },
+      "tags": [],
+      "config": {
+        "enabled": true,
+        "materialized": "table",
+        "tags": [],
+        "meta": {
+          "owner": "Analytics Engineering"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": [
+          "model.acme_analytics.stg_customers",
+          "model.acme_analytics.stg_orders",
+          "model.acme_analytics.stg_payments"
+        ]
+      },
+      "raw_code": "with customers as (select * from {{ ref('stg_customers') }}),\norders as (select * from {{ ref('orders') }}),\ncustomer_orders as (\n    select\n        customer_id,\n        min(order_date) as first_order,\n        max(order_date) as most_recent_order,\n        count(order_id) as number_of_orders,\n        sum(amount) as customer_lifetime_value\n    from orders\n    group by customer_id\n)\nselect\n    customers.customer_id,\n    customers.first_name,\n    customers.last_name,\n    customers.email,\n    customer_orders.first_order,\n    customer_orders.most_recent_order,\n    coalesce(customer_orders.number_of_orders, 0) as number_of_orders,\n    coalesce(customer_orders.customer_lifetime_value, 0) as customer_lifetime_value\nfrom customers\nleft join customer_orders using (customer_id)",
+      "compiled_code": "with customers as (select * from {{ ref('stg_customers') }}),\norders as (select * from {{ ref('orders') }}),\ncustomer_orders as (\n    select\n        customer_id,\n        min(order_date) as first_order,\n        max(order_date) as most_recent_order,\n        count(order_id) as number_of_orders,\n        sum(amount) as customer_lifetime_value\n    from orders\n    group by customer_id\n)\nselect\n    customers.customer_id,\n    customers.first_name,\n    customers.last_name,\n    customers.email,\n    customer_orders.first_order,\n    customer_orders.most_recent_order,\n    coalesce(customer_orders.number_of_orders, 0) as number_of_orders,\n    coalesce(customer_orders.customer_lifetime_value, 0) as customer_lifetime_value\nfrom customers\nleft join customer_orders using (customer_id)",
+      "checksum": {
+        "name": "sha256",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "test.acme_analytics.unique_stg_customers_customer_id.100001": {
+      "unique_id": "test.acme_analytics.unique_stg_customers_customer_id.100001",
+      "name": "unique_stg_customers_customer_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "unique_stg_customers_customer_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_customers",
+      "column_name": "customer_id",
+      "test_metadata": {
+        "name": "unique",
+        "kwargs": {
+          "column_name": "customer_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_customers"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_stg_customers_customer_id.100002": {
+      "unique_id": "test.acme_analytics.not_null_stg_customers_customer_id.100002",
+      "name": "not_null_stg_customers_customer_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_stg_customers_customer_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_customers",
+      "column_name": "customer_id",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "customer_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_customers"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.unique_stg_orders_order_id.100003": {
+      "unique_id": "test.acme_analytics.unique_stg_orders_order_id.100003",
+      "name": "unique_stg_orders_order_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "unique_stg_orders_order_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_orders",
+      "column_name": "order_id",
+      "test_metadata": {
+        "name": "unique",
+        "kwargs": {
+          "column_name": "order_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_orders"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_stg_orders_order_id.100004": {
+      "unique_id": "test.acme_analytics.not_null_stg_orders_order_id.100004",
+      "name": "not_null_stg_orders_order_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_stg_orders_order_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_orders",
+      "column_name": "order_id",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "order_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_orders"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.unique_stg_payments_payment_id.100005": {
+      "unique_id": "test.acme_analytics.unique_stg_payments_payment_id.100005",
+      "name": "unique_stg_payments_payment_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "unique_stg_payments_payment_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_payments",
+      "column_name": "payment_id",
+      "test_metadata": {
+        "name": "unique",
+        "kwargs": {
+          "column_name": "payment_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_payments"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_stg_payments_payment_id.100006": {
+      "unique_id": "test.acme_analytics.not_null_stg_payments_payment_id.100006",
+      "name": "not_null_stg_payments_payment_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_stg_payments_payment_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_payments",
+      "column_name": "payment_id",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "payment_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_payments"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.accepted_values_stg_orders_status.100007": {
+      "unique_id": "test.acme_analytics.accepted_values_stg_orders_status.100007",
+      "name": "accepted_values_stg_orders_status",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "accepted_values_stg_orders_status.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_orders",
+      "column_name": "status",
+      "test_metadata": {
+        "name": "accepted_values",
+        "kwargs": {
+          "values": ["placed", "shipped", "completed", "return_pending", "returned"],
+          "column_name": "status"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_orders"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.accepted_values_stg_payments_payment_method.100008": {
+      "unique_id": "test.acme_analytics.accepted_values_stg_payments_payment_method.100008",
+      "name": "accepted_values_stg_payments_payment_method",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "accepted_values_stg_payments_payment_method.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.stg_payments",
+      "column_name": "payment_method",
+      "test_metadata": {
+        "name": "accepted_values",
+        "kwargs": {
+          "values": ["credit_card", "coupon", "bank_transfer", "gift_card"],
+          "column_name": "payment_method"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.stg_payments"]
+      },
+      "config": {
+        "severity": "WARN"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.unique_orders_order_id.100009": {
+      "unique_id": "test.acme_analytics.unique_orders_order_id.100009",
+      "name": "unique_orders_order_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "unique_orders_order_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.orders",
+      "column_name": "order_id",
+      "test_metadata": {
+        "name": "unique",
+        "kwargs": {
+          "column_name": "order_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.orders"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_orders_order_id.100010": {
+      "unique_id": "test.acme_analytics.not_null_orders_order_id.100010",
+      "name": "not_null_orders_order_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_orders_order_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.orders",
+      "column_name": "order_id",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "order_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.orders"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_orders_customer_id.100011": {
+      "unique_id": "test.acme_analytics.not_null_orders_customer_id.100011",
+      "name": "not_null_orders_customer_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_orders_customer_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.orders",
+      "column_name": "customer_id",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "customer_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.orders"]
+      },
+      "config": {
+        "severity": "WARN"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.relationships_orders_customer_id__customer_id__ref_customers_.100012": {
+      "unique_id": "test.acme_analytics.relationships_orders_customer_id__customer_id__ref_customers_.100012",
+      "name": "relationships_orders_customer_id__customer_id__ref_customers_",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "relationships_orders_customer_id__customer_id__ref_customers_.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.orders",
+      "column_name": "customer_id",
+      "test_metadata": {
+        "name": "relationships",
+        "kwargs": {
+          "to": "ref('customers')",
+          "field": "customer_id",
+          "column_name": "customer_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.orders"]
+      },
+      "config": {
+        "severity": "WARN"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_orders_amount.100013": {
+      "unique_id": "test.acme_analytics.not_null_orders_amount.100013",
+      "name": "not_null_orders_amount",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_orders_amount.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.orders",
+      "column_name": "amount",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "amount"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.orders"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.unique_customers_customer_id.100014": {
+      "unique_id": "test.acme_analytics.unique_customers_customer_id.100014",
+      "name": "unique_customers_customer_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "unique_customers_customer_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.customers",
+      "column_name": "customer_id",
+      "test_metadata": {
+        "name": "unique",
+        "kwargs": {
+          "column_name": "customer_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.customers"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_customers_customer_id.100015": {
+      "unique_id": "test.acme_analytics.not_null_customers_customer_id.100015",
+      "name": "not_null_customers_customer_id",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_customers_customer_id.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.customers",
+      "column_name": "customer_id",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "customer_id"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.customers"]
+      },
+      "config": {
+        "severity": "ERROR"
+      },
+      "tags": [],
+      "columns": {}
+    },
+    "test.acme_analytics.not_null_customers_email.100016": {
+      "unique_id": "test.acme_analytics.not_null_customers_email.100016",
+      "name": "not_null_customers_email",
+      "resource_type": "test",
+      "package_name": "acme_analytics",
+      "path": "not_null_customers_email.sql",
+      "original_file_path": "models/schema.yml",
+      "attached_node": "model.acme_analytics.customers",
+      "column_name": "email",
+      "test_metadata": {
+        "name": "not_null",
+        "kwargs": {
+          "column_name": "email"
+        }
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.customers"]
+      },
+      "config": {
+        "severity": "WARN"
+      },
+      "tags": [],
+      "columns": {}
+    }
+  },
+  "sources": {
+    "source.acme_analytics.stripe.payments": {
+      "unique_id": "source.acme_analytics.stripe.payments",
+      "name": "payments",
+      "source_name": "stripe",
+      "resource_type": "source",
+      "package_name": "acme_analytics",
+      "path": "models/staging/sources.yml",
+      "original_file_path": "models/staging/sources.yml",
+      "database": "analytics",
+      "schema": "prod",
+      "identifier": "raw_payments",
+      "description": "Payments loaded by Fivetran (seed-backed in the example project).",
+      "columns": {},
+      "tags": [],
+      "config": {},
+      "depends_on": {
+        "macros": [],
+        "nodes": []
+      },
+      "loaded_at_field": "loaded_at"
+    }
+  },
+  "macros": {},
+  "docs": {},
+  "exposures": {},
+  "metrics": {},
+  "groups": {},
+  "selectors": {},
+  "disabled": {},
+  "parent_map": {},
+  "child_map": {},
+  "unit_tests": {},
+  "saved_queries": {},
+  "semantic_models": {}
+}

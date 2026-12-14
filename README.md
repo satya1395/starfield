@@ -31,8 +31,47 @@ read and run on its own. The table shows what is in the repository today.
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Planned |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
+| 9 | AI assistance through MCP | Point your own LLM at your projects' lineage, runs and failures to write models and fix failures | Planned |
 
 What each milestone contains, and what comes after: [ROADMAP.md](ROADMAP.md).
+
+## FAQ
+
+### Why not use dbt Core on Snowflake?
+
+They run dbt well. They do not give you a dbt platform. dbt Projects on Snowflake offers building
+blocks: Tasks for scheduling, event tables for logs, roles for access, and a CLI for CI. Turning
+those into something many teams can use safely is a platform team's full-time job:
+
+- onboarding each team;
+- permissions per project;
+- a build and a check on every pull request;
+- alerts that reach the right channel;
+- an audit trail;
+- dbt upgrades that never break a project.
+
+That job is also tied to one warehouse.
+
+starfield is that platform, self-hosted in your own cloud account:
+
+- every team gets a workspace;
+- every project gets its own environments, roles and pinned dbt version;
+- every pull request gets a build and a pass/fail check;
+- every failure reaches the team that owns it.
+
+It works the same whether a team is on Snowflake, BigQuery, Databricks, Redshift, Postgres or
+DuckDB.
+
+### Can my team use its own LLM with starfield?
+
+That is milestone 9 on the [roadmap](ROADMAP.md). starfield already holds the context an assistant
+needs to be right rather than plausible: each project's manifest and lineage, run history, logs,
+the exact model or test that failed and why, and who owns what. An MCP server will let a team point
+the LLM it already uses at that context. It can then write models that fit the project, investigate
+a failed run, and propose the fix.
+
+The MCP server answers with the caller's own project roles, so a team's assistant sees only what
+that team may see. Nothing leaves your infrastructure unless you send it to your own model.
 
 ## How this is built
 

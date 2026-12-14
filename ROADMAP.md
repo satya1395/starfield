@@ -29,6 +29,7 @@ credentials or runs.
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Planned |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
+| 9 | AI assistance through MCP | Point your own LLM at your projects' lineage, runs and failures to write models and fix failures | Planned |
 
 Milestones 1 to 6 make up version 1.0. They are built in this order, backend first, and each
 one works on its own before the next starts.
@@ -111,6 +112,20 @@ From an empty AWS account to a running install, and safe upgrades afterwards.
 - Login providers other than WorkOS, through plain OpenID Connect.
 - The metadata database on Amazon RDS inside your own account instead of Neon.
 - Compute-minute reports per team, for chargeback.
+
+### 9. AI assistance through MCP
+
+- **An MCP server for starfield**: teams connect the LLM they already use (in their editor or
+  chat) to starfield's knowledge of their projects: manifest, lineage, run history, logs, test
+  results and ownership.
+- **Write models with context**: the assistant sees the project's existing models, sources,
+  tests and conventions, so what it writes fits the project.
+- **Investigate and fix failures**: from a failed run, the assistant gets the failing model or
+  test, the error, the logs and what changed since the last good run, then proposes a fix as a
+  pull request.
+- **Scoped by role**: every MCP call runs with the caller's own project roles, so an assistant
+  sees only what its team may see. Bring your own model; nothing leaves your infrastructure
+  unless you send it there.
 
 ## Good first contributions
 
