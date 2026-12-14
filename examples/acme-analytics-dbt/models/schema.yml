@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: stg_customers
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+  - name: stg_orders
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: status
+        tests:
+          - accepted_values:
+              values: [placed, shipped, completed, return_pending, returned]
+  - name: stg_payments
+    columns:
+      - name: payment_id
+        tests: [unique, not_null]
+      - name: payment_method
+        tests:
+          - accepted_values:
+              values: [credit_card, coupon, bank_transfer, gift_card]
+  - name: orders
+    description: One row per order with the payment total.
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: customer_id
+        description: Guest checkouts arrive before the customer record syncs, so this warns rather than fails.
+        tests:
+          - not_null:
+              severity: warn
+          - relationships:
+              to: ref('customers')
+              field: customer_id
+              severity: warn
+      - name: amount
+        tests: [not_null]
+  - name: customers
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+      - name: email
+        description: Required for lifecycle marketing joins; two customers lack one on purpose.
+        tests:
+          - not_null:
+              severity: warn

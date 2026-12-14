@@ -117,6 +117,12 @@ jobs:
       - run: corepack enable
       - name: Audit Node dependencies
         run: pnpm audit --audit-level moderate
+      - uses: astral-sh/setup-uv@v6
+      - name: Audit Python dependencies
+        working-directory: apps/runner
+        run: |
+          uv export --frozen --all-extras --no-hashes --no-emit-project -q -o "$RUNNER_TEMP/runner-requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/runner-requirements.txt" --progress-spinner off
       - name: Review dependency changes
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@v4
@@ -124,12 +130,23 @@ jobs:
           fail-on-severity: moderate
 
 
+  runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest pyyaml
+      - run: python -m pytest -q
+        working-directory: apps/runner
 
   # One comment on the pull request with every check's outcome and the test counts, updated in
   # place on each push.
   report:
     if: always() && github.event_name == 'pull_request'
-    needs: [verify, scan]
+    needs: [verify, scan, runner]
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -141,7 +158,7 @@ jobs:
           script: |
             const needs = JSON.parse(process.env.RESULTS);
             const icon = (r) => ({ success: "✅", failure: "❌", cancelled: "⏹️", skipped: "➖" })[r] ?? r;
-            const label = { verify: "Lint, typecheck, tests, build", scan: "Secrets, dependency audit and review" };
+            const label = { verify: "Lint, typecheck, tests, build", scan: "Secrets, dependency audit and review", runner: "Runner tests (pytest)" };
             const rows = Object.entries(needs).map(([job, n]) => `| ${label[job] ?? job} | ${icon(n.result)} ${n.result} |`);
             const tests = needs.verify?.outputs?.tests?.trim();
             const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
