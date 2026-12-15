@@ -1,6 +1,6 @@
 name: codeql
 
-# Static analysis for security bugs in the TypeScript code. Results appear on the
+# Static analysis for security bugs in the TypeScript and Python code. Results appear on the
 # pull request's checks and in the repository's Security tab.
 on:
   pull_request:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [javascript-typescript]
+        language: [javascript-typescript, python]
     steps:
       - uses: actions/checkout@v4
       - uses: github/codeql-action/init@v3

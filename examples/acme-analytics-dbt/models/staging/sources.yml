@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: stripe
+    description: Payments loaded by Fivetran (seed-backed in the example project).
+    # Seeds land in the environment's target schema, so the source follows it.
+    schema: "{{ target.schema }}"
+    loaded_at_field: loaded_at
+    freshness:
+      warn_after: { count: 2, period: hour }
+      error_after: { count: 30, period: day }
+    tables:
+      - name: payments
+        identifier: raw_payments

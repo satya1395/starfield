@@ -2367,6 +2367,11 @@ export const RunSpec = z.object({
   ),
   envVars: z.record(z.string(), z.string()),
   /**
+   * Which `envVars` came from the secret store. The runner masks their values in every log line
+   * it stores. Additive with a default, so older runners keep working (docs/RELEASES.md rule 1).
+   */
+  secretEnvKeys: z.array(z.string()).default([]),
+  /**
    * The job's timeout in seconds: the runner stops dbt and fails the run when it is exceeded.
    * Additive with a default, so older runners keep working (docs/RELEASES.md rule 1).
    */
