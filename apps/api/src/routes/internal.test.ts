@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
  * The tick itself is replaced with one that takes the real lock and does no scheduler work
  * (`scheduler/lock.test.ts` does the same): this file is about the door, not the room.
  */
-const TOKEN = "tick-token-new26-0123456789";
+const TOKEN = "placeholder-scheduler-token";
 
 let app: ReturnType<typeof import("../app").createApp>;
 let tick: typeof import("../scheduler").tick;

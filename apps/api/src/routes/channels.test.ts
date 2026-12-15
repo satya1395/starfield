@@ -25,7 +25,7 @@ let setOutboundForTests: typeof import("../lib/outbound").setOutboundForTests;
 const WS = "ch57-workspace";
 const OWNER = "ch57+owner@acme.com";
 const WEBHOOK = "https://hooks.slack.com/services/T000/B000/test-only";
-const ROUTING_KEY = "R0UT1NGK3Y-ch57";
+const ROUTING_KEY = "placeholder-routing-key";
 const PREFIX = "starfield/test-ch57";
 
 let secretsDir = "";

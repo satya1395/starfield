@@ -2,3 +2,4 @@
 # placeholder in a test, not a credential; the test no longer uses it. An entry is needed because
 # the scan covers every commit of a pull request, including ones already pushed.
 81e86f6696fe0e4288f1cb1230016494e61948c0:apps/runner/tests/test_supervision.py:generic-api-key:174
+303640fb24931790910fc3753b5282a0ae2b3bd7:apps/api/src/routes/channels.test.ts:generic-api-key:28
