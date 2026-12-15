@@ -21,7 +21,9 @@ FAKE_DBT = """\
 import json, os, sys, time
 from pathlib import Path
 plan = json.loads(os.environ["FAKE_DBT"]).get(sys.argv[1], {})
-Path(os.environ["FAKE_PID_DIR"], sys.argv[1]).write_text(str(os.getpid()))
+pid = Path(os.environ["FAKE_PID_DIR"], sys.argv[1])
+pid.with_suffix(".tmp").write_text(str(os.getpid()))
+pid.with_suffix(".tmp").rename(pid)
 for msg in plan.get("print", []):
     print(json.dumps({"info": {"level": "info", "msg": msg, "ts": "2026-12-14T06:00:00Z"}}), flush=True)
 for name, body in plan.get("write", {}).items():
@@ -113,10 +115,12 @@ def _alive(pids: Path, command: str) -> bool:
 
 
 def test_a_cancel_stops_dbt_while_it_prints_nothing(monkeypatch, tmp_path: Path) -> None:
-    api = Api()
-    api.cancel = True
+    class CancelOnceRunning(Api):
+        def heartbeat(self, run_id: str) -> dict:
+            return {"cancelRequested": (tmp_path / "pids" / "build").exists()}
+
     started = time.monotonic()
-    api, pids = _run(monkeypatch, tmp_path, ["dbt build"], {"build": {"sleep": 60}}, api=api)
+    api, pids = _run(monkeypatch, tmp_path, ["dbt build"], {"build": {"sleep": 60}}, api=CancelOnceRunning())
     assert api.finished == ("cancelled", "cancelled by user")
     assert time.monotonic() - started < 15
     assert not _alive(pids, "build")
@@ -222,3 +226,11 @@ def test_a_warning_test_run_twice_is_one_warning(monkeypatch, tmp_path: Path) ->
     plan = {"build": {"write": {"run_results.json": results}}, "test": {"write": {"run_results.json": results}}}
     api, _ = _run(monkeypatch, tmp_path, ["dbt build", "dbt test"], plan)
     assert api.finished == ("warning", "0 models · 1 tests · 1 warning")
+
+
+def test_dbt_never_sees_the_claim_token(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("RUNNER_TOKEN", "placeholder-claim-token")
+    fake = FAKE_DBT.replace("for msg in plan", 'plan["print"] = ["claim token: " + os.environ.get("RUNNER_TOKEN", "not set")]\nfor msg in plan', 1)
+    monkeypatch.setattr(sys.modules[__name__], "FAKE_DBT", fake)
+    api, _ = _run(monkeypatch, tmp_path, ["dbt build"], {})
+    assert "claim token: not set" in api.logged

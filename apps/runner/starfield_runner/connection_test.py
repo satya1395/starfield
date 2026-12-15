@@ -12,7 +12,7 @@ import yaml
 
 from .api import ApiClient
 from .config import Config
-from .dbt_lines import dbt_binary
+from .dbt_lines import dbt_binary, dbt_environ
 
 TIMEOUT_SECONDS = 90
 
@@ -26,7 +26,7 @@ def run_connection_test(api: ApiClient, cfg: Config, spec: dict) -> bool:
         (workdir / "dbt_project.yml").write_text(yaml.safe_dump({"name": "starfield_connection_test", "version": "1.0.0", "profile": "starfield_test"}))
         (workdir / ".dbt").mkdir()
         (workdir / ".dbt" / "profiles.yml").write_text(yaml.safe_dump({"starfield_test": {"target": "test", "outputs": {"test": profile}}}))
-        env = {**os.environ, "DBT_PROFILES_DIR": str(workdir / ".dbt"), "DBT_SEND_ANONYMOUS_USAGE_STATS": "false", "DBT_USE_COLORS": "false"}
+        env = {**dbt_environ(), "DBT_PROFILES_DIR": str(workdir / ".dbt"), "DBT_SEND_ANONYMOUS_USAGE_STATS": "false", "DBT_USE_COLORS": "false"}
         # A connection test proves the warehouse, not a project, so it runs on the default line.
         dbt = dbt_binary(spec)
         try:

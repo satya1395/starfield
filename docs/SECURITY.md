@@ -322,8 +322,10 @@ The fix separates *getting work* from *reporting on it*:
 | Shared `RUNNER_TOKEN` | every runner task, from Secrets Manager (`starfield-<stage>-secrets`) | one call: `POST /api/runner/claim` | until rotated |
 | Per-run token | exactly one runner, in memory only | every call about the run (or connection test) it claimed | until the run finishes, is swept as lost, or 24 h |
 
-With per-run tokens a leaked shared token can still pull queued work off the queue (a denial-of-service
-concern, not a data one); it cannot touch a run that another runner holds.
+A leaked shared token cannot touch a run that another runner holds, but it can claim queued work, and
+a claim answers with that run's warehouse profile. Treat it as a credential for every workspace: the
+runner removes it from the environment dbt starts with (`dbt_environ` in `dbt_lines.py`), and one-time
+claim tokens are on the [roadmap](../ROADMAP.md).
 
 ### Lifecycle
 

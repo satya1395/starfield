@@ -4,12 +4,16 @@ import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { authRoutes } from "./auth/routes";
 import { noteRequestError, requestLog } from "./lib/requestLog";
+import { internalRoutes } from "./routes/internal";
 import { jobRoutes } from "./routes/jobs";
+import { modelRoutes } from "./routes/models";
 import { onboardingRoutes } from "./routes/onboarding";
 import { projectSettingsRoutes } from "./routes/projectSettings";
 import { projectRoutes } from "./routes/projects";
+import { qualityRoutes } from "./routes/quality";
 import { runnerRoutes } from "./routes/runner";
 import { runRoutes } from "./routes/runs";
+import { upgradeReportRoutes } from "./routes/upgradeReport";
 import { workspaceRoutes } from "./routes/workspace";
 import { workspaceAdminRoutes } from "./routes/workspaceAdmin";
 
@@ -64,9 +68,13 @@ export function createApp() {
   app.route("/", projectRoutes);
   app.route("/", jobRoutes);
   app.route("/", runRoutes);
+  app.route("/", qualityRoutes);
+  app.route("/", modelRoutes);
   app.route("/", projectSettingsRoutes);
+  app.route("/", upgradeReportRoutes);
   app.route("/", workspaceAdminRoutes);
   app.route("/", runnerRoutes);
+  app.route("/", internalRoutes);
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",

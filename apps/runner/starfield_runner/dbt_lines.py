@@ -56,6 +56,13 @@ def dbt_binary(spec: dict | None = None, lines_dir: Path | None = None) -> str:
     return shutil.which("dbt") or str(Path(__file__).resolve().parents[1] / ".venv" / "bin" / "dbt")
 
 
+def dbt_environ() -> dict[str, str]:
+    """The environment dbt starts from: the runner's, without the token that claims work. A
+    project's Jinja reads the environment, and that token is not the project's: a claim answers
+    with another run's warehouse credentials."""
+    return {k: v for k, v in os.environ.items() if k != "RUNNER_TOKEN"}
+
+
 def describe(spec: dict | None = None) -> str:
     """One line for the run log: which dbt this run uses and where it came from."""
     dbt = (spec or {}).get("dbt") or {}
