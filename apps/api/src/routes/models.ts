@@ -10,7 +10,7 @@ import {
   type NodeStatus,
   QualityActionResult,
 } from "@starfield/contracts";
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, countDistinct, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import {
   type AppContext,
@@ -105,7 +105,10 @@ async function testsByModel(projectId: string, production: boolean) {
   return empty;
 }
 
-/** Per-node results of one run, keyed by unique id and by name (older rows have no unique id). */
+/**
+ * Per-node results of one run, keyed by unique id and by name (older rows have no unique id). A
+ * run can execute a node twice (`dbt seed`, then `dbt build`): its last result is the one kept.
+ */
 async function resultsOfRun(runId: string) {
   const rows = await getDb()
     .select({
@@ -121,14 +124,22 @@ async function resultsOfRun(runId: string) {
         eq(schema.runResults.runId, runId),
         inArray(schema.runResults.type, ["model", "seed", "snapshot", "source"]),
       ),
-    );
+    )
+    .orderBy(asc(schema.runResults.step), asc(schema.runResults.createdAt));
   const byKey = new Map<string, (typeof rows)[number]>();
   for (const r of rows) {
     byKey.set(r.uniqueId, r);
-    if (!byKey.has(r.name)) byKey.set(r.name, r);
+    byKey.set(r.name, r);
   }
   return byKey;
 }
+
+/** With `selectDistinctOn([runs.number])`: newest run first, keeping each run's last result. */
+const newestResultPerRun = [
+  desc(schema.runs.number),
+  desc(schema.runResults.step),
+  desc(schema.runResults.createdAt),
+] as const;
 
 const modelFields = {
   name: schema.models.name,
@@ -138,9 +149,39 @@ const modelFields = {
   materialization: schema.models.materialization,
   hasTests: schema.models.hasTests,
   upstream: schema.models.upstream,
-  lastStatus: schema.models.lastStatus,
-  lastRows: schema.models.lastRows,
 };
+
+/**
+ * A model's last recorded outcome and row count, or null when they came from another environment
+ * than the one on screen: `models` keeps one last build per model for the whole project, so a
+ * staging page must not show production's. Needs `lastBuildJoins`.
+ */
+const lastBuildIn = (envSlug: string) => ({
+  lastStatus: sql<
+    string | null
+  >`case when ${schema.environments.slug} = ${envSlug} then ${schema.models.lastStatus} end`,
+  lastRows: sql<
+    number | null
+  >`case when ${schema.environments.slug} = ${envSlug} then ${schema.models.lastRows} end`,
+});
+const lastBuildRunOf = eq(schema.runs.id, schema.models.lastBuiltRunId);
+const lastBuildEnvOf = eq(schema.environments.id, schema.runs.environmentId);
+
+/** How a node's recent builds read in one line. `builds` is oldest → newest. */
+export function historyNote(builds: { status: NodeStatus; at: Date | null }[]): string {
+  if (builds.length === 0) return "No builds recorded in this environment yet.";
+  // A skipped build did not run the node, so it neither breaks a streak nor ends one.
+  const ran = builds.filter((b) => b.status !== "skipped" && b.status !== "unknown");
+  const latest = ran.at(-1);
+  if (!latest) return "Skipped in every recent build.";
+  let start = ran.length - 1;
+  while (start > 0 && ran[start - 1]?.status === latest.status) start -= 1;
+  if (latest.status === "ok") {
+    const clean = ran.length - start;
+    return `${clean} clean build${clean === 1 ? "" : "s"}${start > 0 ? " since the last problem" : ""}.`;
+  }
+  return `${latest.status === "fail" ? "Failing" : "Warning"} since ${ago(ran[start]?.at)}.`;
+}
 
 export const modelRoutes = newRouter<Vars>()
   // --- Lineage -------------------------------------------------------------
@@ -157,8 +198,10 @@ export const modelRoutes = newRouter<Vars>()
       const db = getDb();
       const [rows, run, production] = await Promise.all([
         db
-          .select(modelFields)
+          .select({ ...modelFields, ...lastBuildIn(envSlug) })
           .from(schema.models)
+          .leftJoin(schema.runs, lastBuildRunOf)
+          .leftJoin(schema.environments, lastBuildEnvOf)
           .where(eq(schema.models.projectId, p.id))
           .orderBy(schema.models.name),
         lastBuildRun(p.id, envSlug),
@@ -171,9 +214,9 @@ export const modelRoutes = newRouter<Vars>()
 
       const nodes: LineageNode[] = rows.map((m) => {
         const result = results.get(m.uniqueId) ?? results.get(m.name);
-        // The run that scopes the screen wins; a node it did not touch falls back to the last
-        // build recorded on the row, and says nothing when there has never been one.
-        const build = statusOf(result?.status ?? (run ? m.lastStatus : null));
+        // The run that scopes the screen wins; a node it did not touch falls back to its last
+        // build in this environment, and says nothing when there is none on record.
+        const build = statusOf(result?.status ?? m.lastStatus);
         const t = tests.get(m.name) ?? { passed: 0, warned: 0, failed: 0 };
         const testStatus: NodeStatus =
           t.failed > 0 ? "fail" : t.warned > 0 ? "warn" : t.passed > 0 ? "ok" : "unknown";
@@ -245,9 +288,10 @@ export const modelRoutes = newRouter<Vars>()
 
       const [builds, tests, production, repo, downstreamRows] = await Promise.all([
         // This node's own executions in the scoped environment, newest first: the last build,
-        // the history strip and the tab count all come from this one read.
+        // the history strip and the tab count all come from this one read. One row per run: the
+        // last step's result when a run executed the node more than once.
         db
-          .select({
+          .selectDistinctOn([schema.runs.number], {
             runId: schema.runs.id,
             number: schema.runs.number,
             jobName: schema.runs.jobName,
@@ -268,7 +312,7 @@ export const modelRoutes = newRouter<Vars>()
               inArray(schema.runResults.type, ["model", "seed", "snapshot", "source"]),
             ),
           )
-          .orderBy(desc(schema.runs.number))
+          .orderBy(...newestResultPerRun)
           .limit(14),
         db
           .select({
@@ -289,8 +333,10 @@ export const modelRoutes = newRouter<Vars>()
         // Children: the rows whose `upstream` contains this node's unique id.
         model.uniqueId
           ? db
-              .select({ name: schema.models.name, lastStatus: schema.models.lastStatus })
+              .select({ name: schema.models.name, lastStatus: lastBuildIn(envSlug).lastStatus })
               .from(schema.models)
+              .leftJoin(schema.runs, lastBuildRunOf)
+              .leftJoin(schema.environments, lastBuildEnvOf)
               .where(
                 and(
                   eq(schema.models.projectId, p.id),
@@ -303,8 +349,10 @@ export const modelRoutes = newRouter<Vars>()
 
       const upstreamRows = model.upstream.length
         ? await db
-            .select({ name: schema.models.name, lastStatus: schema.models.lastStatus })
+            .select({ name: schema.models.name, lastStatus: lastBuildIn(envSlug).lastStatus })
             .from(schema.models)
+            .leftJoin(schema.runs, lastBuildRunOf)
+            .leftJoin(schema.environments, lastBuildEnvOf)
             .where(
               and(
                 eq(schema.models.projectId, p.id),
@@ -320,7 +368,7 @@ export const modelRoutes = newRouter<Vars>()
         .filter((t) => t.status === "fail" || t.status === "warn")
         .sort((a, b) => (a.status === "fail" ? -1 : 1) - (b.status === "fail" ? -1 : 1))[0];
       const passed = live.filter((t) => t.status === "pass").length;
-      const buildStatus = statusOf(last?.status ?? (model.lastStatus || null));
+      const buildStatus = statusOf(last?.status);
       const tone =
         buildStatus === "fail" || failing?.status === "fail"
           ? "err"
@@ -381,17 +429,11 @@ export const modelRoutes = newRouter<Vars>()
       const history = builds
         .slice()
         .reverse()
-        .map((b) => ({ number: b.number, status: statusOf(b.status) }));
-      const firstBad = history.findIndex((h) => h.status === "warn" || h.status === "fail");
-      const historyNote =
-        history.length === 0
-          ? "No builds recorded in this environment yet."
-          : firstBad === -1
-            ? `${history.length} clean build${history.length === 1 ? "" : "s"}.`
-            : `${history[firstBad]?.status === "fail" ? "Failing" : "Warning"} since ${ago(
-                builds[history.length - 1 - firstBad]?.finishedAt ??
-                  builds[history.length - 1 - firstBad]?.startedAt,
-              )}.`;
+        .map((b) => ({
+          number: b.number,
+          status: statusOf(b.status),
+          at: b.finishedAt ?? b.startedAt,
+        }));
 
       const ref = repo?.sha || p.repoBranch;
       const prefix = p.repoSubdirectory.replace(/^\/+|\/+$/g, "");
@@ -422,7 +464,7 @@ export const modelRoutes = newRouter<Vars>()
           facts,
           neighbours,
           history,
-          historyNote,
+          historyNote: historyNote(history),
           counts: { columns: model.columns.length, runs: builds.length },
           environment: envSlug,
         }),
@@ -503,7 +545,7 @@ export const modelRoutes = newRouter<Vars>()
       );
       const [rows, [totals]] = await Promise.all([
         db
-          .select({
+          .selectDistinctOn([schema.runs.number], {
             number: schema.runs.number,
             jobName: schema.runs.jobName,
             status: schema.runResults.status,
@@ -517,11 +559,11 @@ export const modelRoutes = newRouter<Vars>()
           .innerJoin(schema.runs, eq(schema.runs.id, schema.runResults.runId))
           .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))
           .where(where)
-          .orderBy(desc(schema.runs.number))
+          .orderBy(...newestResultPerRun)
           .limit(pageSize)
           .offset((page - 1) * pageSize),
         db
-          .select({ total: count() })
+          .select({ total: countDistinct(schema.runs.id) })
           .from(schema.runResults)
           .innerJoin(schema.runs, eq(schema.runs.id, schema.runResults.runId))
           .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))

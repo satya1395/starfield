@@ -5,8 +5,8 @@ import { createApp } from "../app";
 import { getSystemDb, schema } from "../db";
 
 /**
- * The upgrade report against TEST_DATABASE_URL. Four nights are written by hand — a
- * clean one, one that differs, a failed probe and one with nothing to compare against — because
+ * The upgrade report against TEST_DATABASE_URL. Five nights are written by hand — two
+ * clean ones, one that differs, a failed probe and one with nothing to compare against — because
  * the whole endpoint is a comparison of two runs' rows and only real rows can prove it. Rows are
  * namespaced `up-` / `upgrade+` and removed in afterAll.
  */
@@ -62,9 +62,11 @@ const SHARED_DEPRECATION_PROBE =
 const NEW_DEPRECATION = "06:10:45 Deprecated config `pre-hook` found in models/orders.sql:33";
 
 interface NodeSpec {
-  type: "model" | "test";
+  type: "model" | "seed" | "test";
   name: string;
   status: string;
+  /** The step that ran it; 1 unless the run executes the node again later. */
+  step?: number;
 }
 
 const OK_NODES: NodeSpec[] = [
@@ -215,7 +217,7 @@ async function seed() {
         spec.nodes.map((n) => ({
           workspaceId,
           runId,
-          step: 1,
+          step: n.step ?? 1,
           uniqueId: `${n.type}.up_analytics.${n.name}`,
           type: n.type,
           name: n.name,
@@ -274,6 +276,15 @@ async function seed() {
   });
   await run({ number: 6, probe: false, status: "succeeded", hours: 50, nodes: OK_NODES });
   await run({ number: 7, probe: true, status: "succeeded", hours: 48, nodes: OK_NODES });
+  // A project without tests, seeded twice per run (`dbt seed`, then `dbt build`): the first
+  // attempt at the seed failed and the second, the one that counts, worked.
+  const untested: NodeSpec[] = [
+    { type: "seed", name: "countries", status: "error", step: 1 },
+    { type: "seed", name: "countries", status: "success", step: 2 },
+    { type: "model", name: "orders", status: "success", step: 2 },
+  ];
+  await run({ number: 8, probe: false, status: "succeeded", hours: 26, nodes: untested });
+  await run({ number: 9, probe: true, status: "succeeded", hours: 24, nodes: untested });
   return workspaceId;
 }
 
@@ -338,28 +349,29 @@ describe("the upgrade report", () => {
   it("counts the nights newest first and rolls them up", async (ctx) => {
     if (!reachable) return ctx.skip();
     const probe = (await report()).probes[0];
-    expect(probe?.nights.map((n) => n.probe.number)).toEqual([7, 5, 3, 1]);
+    expect(probe?.nights.map((n) => n.probe.number)).toEqual([9, 7, 5, 3, 1]);
     expect(probe?.nights.map((n) => n.verdict)).toEqual([
+      "clean",
       "clean",
       "probe_failed",
       "differs",
       "no_baseline",
     ]);
     expect(probe?.totals).toEqual({
-      nights: 4,
-      clean: 1,
+      nights: 5,
+      clean: 2,
       differing: 1,
       failed: 1,
       noBaseline: 1,
     });
     expect(probe?.rollup).toBe(
-      "1 of 4 nights clean · 1 night differs · 1 night failed · 1 night without a baseline",
+      "2 of 5 nights clean · 1 night differs · 1 night failed · 1 night without a baseline",
     );
   });
 
   it("calls a night with the same outcomes clean", async (ctx) => {
     if (!reachable) return ctx.skip();
-    const night = (await report()).probes[0]?.nights[0];
+    const night = (await report()).probes[0]?.nights[1];
     expect(night?.probe).toEqual({
       id: "run_7",
       number: 7,
@@ -377,9 +389,17 @@ describe("the upgrade report", () => {
     expect(night?.summary).toBe("Clean: 2 models, 2 tests, no new deprecations.");
   });
 
+  it("counts each node once, and still counts them when nothing failed and nothing is tested", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const night = (await report()).probes[0]?.nights[0];
+    expect(night?.probe.number).toBe(9);
+    expect(night?.modelsFailedOnlyOnProbe).toEqual([]);
+    expect(night?.summary).toBe("Clean: 2 models, 0 tests, no new deprecations.");
+  });
+
   it("names the model, the test and the one new deprecation on a night that differs", async (ctx) => {
     if (!reachable) return ctx.skip();
-    const night = (await report()).probes[0]?.nights[2];
+    const night = (await report()).probes[0]?.nights[3];
     expect(night?.probe.number).toBe(3);
     expect(night?.baseline?.number).toBe(2);
     expect(night?.modelsFailedOnlyOnProbe).toEqual(["customers"]);
@@ -396,7 +416,7 @@ describe("the upgrade report", () => {
 
   it("says so when the probe itself failed", async (ctx) => {
     if (!reachable) return ctx.skip();
-    const night = (await report()).probes[0]?.nights[1];
+    const night = (await report()).probes[0]?.nights[2];
     expect(night?.probe.number).toBe(5);
     expect(night?.probe.status).toBe("failed");
     expect(night?.verdict).toBe("probe_failed");
@@ -406,7 +426,7 @@ describe("the upgrade report", () => {
 
   it("compares nothing when no production run came before the probe", async (ctx) => {
     if (!reachable) return ctx.skip();
-    const night = (await report()).probes[0]?.nights[3];
+    const night = (await report()).probes[0]?.nights[4];
     expect(night?.probe.number).toBe(1);
     expect(night?.baseline).toBeNull();
     expect(night?.modelsFailedOnlyOnProbe).toEqual([]);

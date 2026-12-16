@@ -1,0 +1,1 @@
+ALTER TABLE "tests" ADD COLUMN "compiled_sql" text DEFAULT '' NOT NULL;

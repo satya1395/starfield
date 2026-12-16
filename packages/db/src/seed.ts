@@ -540,6 +540,7 @@ async function main() {
       file: t.file,
       owner: t.owner,
       config: t.config,
+      compiledSql: fx.compiledSql(t.name, t.model).sql,
       lastRunAt: parseWhen(t.lastRun),
     })),
   );

@@ -1,6 +1,9 @@
 import type { CompiledSql, FailingRows } from "@starfield/contracts";
 
-/** Test-level detail views shared by Run detail, Tests and Issues. */
+/**
+ * Test-level detail views shared by Run detail, Tests and Issues. Sample data for the console's
+ * mock mode and the seed; the API never serves these as a project's own.
+ */
 
 const rowsFixtures: Record<string, FailingRows> = {
   not_null_orders_customer_id: {
@@ -15,6 +18,7 @@ const rowsFixtures: Record<string, FailingRows> = {
       ["ord_88262", null, "2026-09-04", "placed", "75.00"],
     ],
     total: 214,
+    unavailable: null,
   },
   unique_stg_payments_payment_id: {
     test: "unique_stg_payments_payment_id",
@@ -26,6 +30,7 @@ const rowsFixtures: Record<string, FailingRows> = {
       ["pay_3L1cRy", "3"],
     ],
     total: 3,
+    unavailable: null,
   },
 };
 
@@ -39,6 +44,7 @@ export function failingRows(test: string, model = "model", total = 5): FailingRo
     columns: ["id", "column", "value"],
     rows: Array.from({ length: n }, (_, i) => [`row_${1001 + i}`, model, null]),
     total,
+    unavailable: null,
   };
 }
 
@@ -80,5 +86,5 @@ export function compiledSql(test: string, model: string): CompiledSql {
           : type === "accepted_values"
             ? `with all_values as (select status as value_field, count(*) as n_records from ${table} group by status)\nselect * from all_values\nwhere value_field not in ('succeeded','pending','failed','refunded')`
             : `-- ${test}\nselect *\nfrom ${table}\nwhere not (${test.replace(/_/g, " ")})`;
-  return { test, path, sql };
+  return { test, path, sql, unavailable: null };
 }

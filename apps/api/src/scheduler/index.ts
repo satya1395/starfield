@@ -52,7 +52,7 @@ export function queueDepth(
  * identifier must never become a metric dimension (see lib/metrics.ts).
  */
 async function emitQueueMetrics(now: Date) {
-  const rows = await getDb()
+  const rows = await getSystemDb()
     .select({ createdAt: schema.runs.createdAt })
     .from(schema.runs)
     .where(eq(schema.runs.status, "queued"));
@@ -71,8 +71,8 @@ export async function tick(now = new Date(), work = tickWork): Promise<boolean> 
 }
 
 async function enqueueDueJobs(now: Date) {
-  const db = getDb();
-  const rows = await db
+  // System pool: the scan covers every workspace; each job's own writes are fenced to its tenant.
+  const rows = await getSystemDb()
     .select({ job: schema.jobs, project: schema.projects })
     .from(schema.jobs)
     .innerJoin(schema.projects, eq(schema.projects.id, schema.jobs.projectId))
@@ -96,7 +96,11 @@ async function enqueueJob(
   project: typeof schema.projects.$inferSelect,
   now: Date,
 ) {
-  const db = getDb();
+  // Its own short transaction: the new time must stay saved even when `createRun` below refuses.
+  const saveNext = (next: Partial<typeof schema.jobs.$inferInsert>) =>
+    withTenant(job.workspaceId, () =>
+      getDb().update(schema.jobs).set(next).where(eq(schema.jobs.id, job.id)),
+    );
   {
     if (job.schedulerArn) return;
     const cron = cronOf(job.trigger, job.cron);
@@ -107,14 +111,11 @@ async function enqueueJob(
     const runnable = !project.paused && !project.archived && !project.schedulerPaused;
     if (next.getTime() <= now.getTime()) {
       const following = dueAt(cron, now) ?? next;
-      await db
-        .update(schema.jobs)
-        .set({
-          lastScheduledAt: now,
-          nextRunAt: following,
-          nextRunLabel: nextRunLabel(following, now),
-        })
-        .where(eq(schema.jobs.id, job.id));
+      await saveNext({
+        lastScheduledAt: now,
+        nextRunAt: following,
+        nextRunLabel: nextRunLabel(following, now),
+      });
       if (runnable)
         await withTenant(job.workspaceId, () =>
           createRun({
@@ -135,34 +136,39 @@ async function enqueueJob(
           else throw e;
         });
     } else if (!job.nextRunAt || job.nextRunLabel === "") {
-      await db
-        .update(schema.jobs)
-        .set({ nextRunAt: next, nextRunLabel: nextRunLabel(next, now) })
-        .where(eq(schema.jobs.id, job.id));
+      await saveNext({ nextRunAt: next, nextRunLabel: nextRunLabel(next, now) });
     }
   }
 }
 
 /** Running runs without a heartbeat for LEASE_MS: fail them (dbt is not idempotent, so no auto-requeue). */
 export async function sweepLostRuns(now: Date) {
-  const db = getDb();
-  const cutoff = new Date(now.getTime() - LEASE_MS);
-  const lost = await db
-    .select()
+  const lost = await getSystemDb()
+    .select({ id: schema.runs.id, workspaceId: schema.runs.workspaceId })
     .from(schema.runs)
-    .where(
-      and(
-        eq(schema.runs.status, "running"),
-        isNotNull(schema.runs.claimedAt),
-        lt(schema.runs.heartbeatAt, cutoff),
-      ),
-    );
-  for (const run of lost) await withTenant(run.workspaceId, () => closeLostRun(run, now));
+    .where(isLost(now));
+  for (const run of lost) await withTenant(run.workspaceId, () => closeLostRun(run.id, now));
 }
 
-async function closeLostRun(run: typeof schema.runs.$inferSelect, now: Date) {
+const isLost = (now: Date) =>
+  and(
+    eq(schema.runs.status, "running"),
+    isNotNull(schema.runs.claimedAt),
+    lt(schema.runs.heartbeatAt, new Date(now.getTime() - LEASE_MS)),
+  );
+
+/** Closes a run the scan found silent, unless its runner was heard from in the meantime. */
+export async function closeLostRun(runId: string, now: Date) {
   const db = getDb();
   {
+    // The scan is already old news: take the row's lock, which waits for anything the runner is
+    // writing, and ask again. A heartbeat or a finish since the scan means the run is not lost.
+    const [run] = await db
+      .select()
+      .from(schema.runs)
+      .where(and(eq(schema.runs.id, runId), isLost(now)))
+      .for("update");
+    if (!run) return;
     const steps = await db.select().from(schema.runSteps).where(eq(schema.runSteps.runId, run.id));
     for (const s of steps) {
       if (s.state === "run")
@@ -240,6 +246,23 @@ async function unclaimableReason(run: typeof schema.runs.$inferSelect): Promise<
   return `no runner offered adapter ${row.adapter} on dbt ${row.dbtVersion}`;
 }
 
+/** Fails a run nothing will claim, unless a runner claimed it (or someone cancelled it) since. */
+export async function giveUpOnQueuedRun(run: typeof schema.runs.$inferSelect) {
+  // Locked to the end of this transaction: a claim skips locked rows, so it cannot start now.
+  const [queued] = await getDb()
+    .select({ id: schema.runs.id })
+    .from(schema.runs)
+    .where(and(eq(schema.runs.id, run.id), eq(schema.runs.status, "queued")))
+    .for("update");
+  if (!queued) return;
+  const reason = await unclaimableReason(run);
+  const result = `No runner could start this run after ${MAX_LAUNCH_ATTEMPTS} attempts: ${reason}`;
+  console.warn(`[scheduler] run ${run.id} (#${run.number}) given up: ${result}`);
+  await failUnstartableRun(run.id, `no runner claimed it after ${MAX_LAUNCH_ATTEMPTS} launches`, {
+    result,
+  });
+}
+
 /**
  * Runs still queued after a minute get another launch attempt (covers a failed RunTask), but a
  * bounded number of them: see `launchDecision`. Poll mode (a long-lived runner) launches nothing
@@ -251,8 +274,7 @@ export async function launchForQueued(
   mode: string = env.RUNNER_LAUNCH,
 ) {
   if (mode !== "ecs") return;
-  const db = getDb();
-  const stale = await db
+  const stale = await getSystemDb()
     .select()
     .from(schema.runs)
     .where(
@@ -267,14 +289,7 @@ export async function launchForQueued(
     const decision = launchDecision(run, now);
     if (decision === "wait") continue;
     if (decision === "give-up") {
-      const reason = await withTenant(run.workspaceId, () => unclaimableReason(run));
-      const result = `No runner could start this run after ${MAX_LAUNCH_ATTEMPTS} attempts: ${reason}`;
-      console.warn(`[scheduler] run ${run.id} (#${run.number}) given up: ${result}`);
-      await withTenant(run.workspaceId, () =>
-        failUnstartableRun(run.id, `no runner claimed it after ${MAX_LAUNCH_ATTEMPTS} launches`, {
-          result,
-        }),
-      );
+      await withTenant(run.workspaceId, () => giveUpOnQueuedRun(run));
       continue;
     }
     wanted.push(run);

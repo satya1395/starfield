@@ -62,12 +62,15 @@ def load_sources(target: Path) -> list[dict]:
         age = r.get("age")
         max_loaded_at = r.get("max_loaded_at") or None
         criteria = r.get("criteria") or {}
+        status = str(r.get("status", ""))
+        # A source dbt could not read has no age, only an error; dbt calls that "runtime error".
+        unread = status == "runtime error"
         nodes.append(
             {
                 "uniqueId": uid,
                 "type": "source",
                 "name": name,
-                "status": str(r.get("status", "")),
+                "status": "error" if unread else status,
                 "executionMs": int(float(r.get("execution_time", 0)) * 1000),
                 "rows": None,
                 "failures": None,
@@ -77,7 +80,11 @@ def load_sources(target: Path) -> list[dict]:
                 # The source's own freshness rules, so starfield judges it as dbt did.
                 "warnAfter": _threshold(criteria.get("warn_after")),
                 "errorAfter": _threshold(criteria.get("error_after")),
-                "message": f"Loaded at {max_loaded_at}" if max_loaded_at else "",
+                "message": str(r.get("error") or "dbt could not read this source")
+                if unread
+                else f"Loaded at {max_loaded_at}"
+                if max_loaded_at
+                else "",
             }
         )
     return nodes

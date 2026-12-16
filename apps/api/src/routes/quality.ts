@@ -3,8 +3,10 @@ import {
   AlertRuleInput,
   AlertsAction,
   AlertsPage,
+  asDbtLine,
   ChannelTestResult,
   CompiledSql,
+  type DbtLine,
   FailingRows,
   IssueDetail,
   type IssueSummary,
@@ -20,8 +22,7 @@ import {
   TestsAction,
   TestsPage,
 } from "@starfield/contracts";
-import { compiledSql, failingRows, minutes } from "@starfield/fixtures";
-import { and, count, desc, eq, gt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { deliver } from "../alerts/deliver";
 import { getDb, schema } from "../db";
 import { env } from "../env";
@@ -33,6 +34,7 @@ import {
   requireUser,
   requireWorkspace,
 } from "../lib/context";
+import { freshnessOf } from "../lib/freshness";
 import { badRequest, notFound } from "../lib/http";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { ago } from "../lib/time";
@@ -45,17 +47,6 @@ const guard = [requireUser, requireWorkspace, requireProject] as const;
 
 const MUTE_MS = 7 * 86_400_000;
 const SNOOZE_MS = 86_400_000;
-
-const freshnessOf = (s: {
-  lagMinutes: number;
-  warnAfter: string;
-  errorAfter: string;
-}): SourceSummary["state"] =>
-  s.lagMinutes >= minutes(s.errorAfter)
-    ? "error"
-    : s.lagMinutes >= minutes(s.warnAfter)
-      ? "stale"
-      : "fresh";
 
 /**
  * Tests, sources and issues are project-level state written by whichever run last touched them;
@@ -72,8 +63,19 @@ export async function isProductionEnv(projectId: string, envSlug: string): Promi
   return row ? row.kind === "production" : envSlug === "prod";
 }
 
-/** Latest finished run of this project that reported results of the given kind. */
-async function lastRunWithResults(projectId: string, type: "test" | "source") {
+/** dbt options that narrow a command to part of the project (`-s`, `--select`, `--exclude`…). */
+const SELECTS_NODES = "\\s(-[sm]|--(select|model|exclude|resource-type))";
+
+/**
+ * Latest finished run whose results are the state these screens show: only environments that
+ * contribute to lineage update tests and sources, so a CI build or an upgrade probe is not "the
+ * last check". `everyNode` also asks that the step ran the whole project, not a selection.
+ */
+async function lastRunWithResults(
+  projectId: string,
+  type: "test" | "source",
+  opts: { everyNode?: boolean } = {},
+) {
   const [row] = await getDb()
     .select({
       id: schema.runs.id,
@@ -81,17 +83,95 @@ async function lastRunWithResults(projectId: string, type: "test" | "source") {
       startedAt: schema.runs.startedAt,
     })
     .from(schema.runs)
-    .innerJoin(schema.runResults, eq(schema.runResults.runId, schema.runs.id))
-    .where(and(eq(schema.runs.projectId, projectId), eq(schema.runResults.type, type)))
-    .orderBy(desc(schema.runs.startedAt))
+    .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))
+    .where(
+      and(
+        eq(schema.runs.projectId, projectId),
+        eq(schema.environments.contributesToLineage, true),
+        inArray(schema.runs.status, ["succeeded", "warning", "failed"]),
+        sql`exists (
+          select 1 from ${schema.runResults} rr
+            left join ${schema.runSteps} st on st.run_id = rr.run_id and st.index = rr.step
+           where rr.run_id = ${schema.runs.id} and rr.type = ${type}
+             ${opts.everyNode ? sql`and st.command !~ ${SELECTS_NODES}` : sql``})`,
+      ),
+    )
+    .orderBy(desc(schema.runs.startedAt), desc(schema.runs.number))
     .limit(1);
   return row ?? null;
 }
 
 /**
+ * The last five results of one test or source, one per run: a run that executes a node in two
+ * steps counts once, with its last result. Only runs that update the state on these screens.
+ */
+async function recentResults(projectId: string, type: "test" | "source", name: string) {
+  return await getDb()
+    .selectDistinctOn([schema.runs.number], {
+      number: schema.runs.number,
+      status: schema.runResults.status,
+      freshnessMinutes: schema.runResults.freshnessMinutes,
+      finishedAt: schema.runs.finishedAt,
+      startedAt: schema.runs.startedAt,
+    })
+    .from(schema.runResults)
+    .innerJoin(schema.runs, eq(schema.runs.id, schema.runResults.runId))
+    .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))
+    .where(
+      and(
+        eq(schema.runs.projectId, projectId),
+        eq(schema.environments.contributesToLineage, true),
+        eq(schema.runResults.type, type),
+        eq(schema.runResults.name, name),
+      ),
+    )
+    .orderBy(
+      desc(schema.runs.number),
+      desc(schema.runResults.step),
+      desc(schema.runResults.createdAt),
+    )
+    .limit(5);
+}
+
+type Job = typeof schema.jobs.$inferSelect;
+type Environment = typeof schema.environments.$inferSelect;
+
+/**
+ * The job a one-off command borrows its threads, timeout and dbt version from. A job that builds
+ * on another dbt version than the project's (an upgrade probe) may never build into an
+ * environment that feeds lineage, so it is left out there. Of the rest, one that already builds
+ * into the target environment comes first, then one that already runs a command like this.
+ */
+export function jobForCommand<T extends Pick<Job, "environmentId" | "dbtVersion" | "commands">>(
+  jobs: T[],
+  opts: {
+    projectLine: DbtLine;
+    environments: Pick<Environment, "id" | "contributesToLineage">[];
+    /** The environment the caller asked for; null builds where the chosen job does. */
+    targetId: string | null;
+    match: string;
+  },
+): T | null {
+  const isProbe = (j: T) => j.dbtVersion !== null && asDbtLine(j.dbtVersion) !== opts.projectLine;
+  const feedsLineage = (id: string) =>
+    opts.environments.find((e) => e.id === id)?.contributesToLineage ?? true;
+  const score = (j: T) =>
+    (isProbe(j) ? 0 : 4) +
+    (j.environmentId === opts.targetId ? 2 : 0) +
+    (j.commands.some((c) => c.includes(opts.match)) ? 1 : 0);
+  // Sorting is stable, so jobs that score the same stay oldest first.
+  return (
+    jobs
+      .filter((j) => !isProbe(j) || !feedsLineage(opts.targetId ?? j.environmentId))
+      .sort((a, b) => score(b) - score(a))[0] ?? null
+  );
+}
+
+/**
  * Queues a real run for a one-off dbt command from the Tests or Sources screen. Reuses the job
- * trigger path so the run shows up on Runs like any other; picks the job whose commands already
- * contain the command, so the environment and connection are the ones that job uses.
+ * trigger path so the run shows up on Runs like any other, with the job `jobForCommand` picks. An
+ * environment the caller names must exist: building somewhere else instead could write to
+ * production.
  */
 export async function queueCommand(opts: {
   workspaceId: string;
@@ -108,33 +188,45 @@ export async function queueCommand(opts: {
     .from(schema.jobs)
     .where(eq(schema.jobs.projectId, opts.project.id))
     .orderBy(schema.jobs.createdAt);
-  const job = jobs.find((j) => j.commands.some((c) => c.includes(opts.match))) ?? jobs[0];
-  if (!job) throw badRequest("This project has no job to run from. Create a job first.");
-  let environmentId = job.environmentId;
-  if (opts.envSlug) {
-    const [target] = await db
-      .select({ id: schema.environments.id })
-      .from(schema.environments)
-      .where(
-        and(
-          eq(schema.environments.projectId, opts.project.id),
-          eq(schema.environments.slug, opts.envSlug),
-        ),
-      )
-      .limit(1);
-    if (target) environmentId = target.id;
-  }
+  if (!jobs.length) throw badRequest("This project has no job to run from. Create a job first.");
+  const environments = await db
+    .select()
+    .from(schema.environments)
+    .where(eq(schema.environments.projectId, opts.project.id));
+  const target = opts.envSlug ? environments.find((e) => e.slug === opts.envSlug) : null;
+  if (target === undefined)
+    throw badRequest(`This project has no environment called ${opts.envSlug}.`);
+  const job = jobForCommand(jobs, {
+    projectLine: asDbtLine(opts.project.dbtVersion),
+    environments,
+    targetId: target?.id ?? null,
+    match: opts.match,
+  });
+  if (!job)
+    throw badRequest(
+      `Every job here builds on another dbt version than the project's. Create a job on dbt ${opts.project.dbtVersion} first.`,
+    );
   const run = await createRun({
     workspaceId: opts.workspaceId,
     project: opts.project,
     job,
-    environmentId,
+    environmentId: target?.id ?? job.environmentId,
     commands: [opts.command],
     overridden: true,
     user: opts.user,
     trigger: opts.label,
   });
   return { id: publicRunId(run.number), number: run.number };
+}
+
+async function findTest(projectId: string, name: string) {
+  const [test] = await getDb()
+    .select()
+    .from(schema.tests)
+    .where(and(eq(schema.tests.projectId, projectId), eq(schema.tests.name, name)))
+    .limit(1);
+  if (!test) throw notFound("Test not found");
+  return test;
 }
 
 /** 14 digits, oldest day first: occurrences per day from the stored list (capped at 9). */
@@ -207,7 +299,7 @@ export const qualityRoutes = newRouter<Vars>()
           })
           .from(schema.models)
           .where(and(eq(schema.models.projectId, p.id), eq(schema.models.hasTests, false))),
-        lastRunWithResults(p.id, "test"),
+        lastRunWithResults(p.id, "test", { everyNode: true }),
       ]);
       const tests: TestSummary[] = rows.map((t) => ({
         name: t.name,
@@ -251,31 +343,8 @@ export const qualityRoutes = newRouter<Vars>()
     async (c) => {
       const p = c.get("project");
       const name = c.req.param("test") as string;
-      const db = getDb();
-      const [test] = await db
-        .select()
-        .from(schema.tests)
-        .where(and(eq(schema.tests.projectId, p.id), eq(schema.tests.name, name)))
-        .limit(1);
-      if (!test) throw notFound("Test not found");
-      const recent = await db
-        .select({
-          number: schema.runs.number,
-          status: schema.runResults.status,
-          finishedAt: schema.runs.finishedAt,
-          startedAt: schema.runs.startedAt,
-        })
-        .from(schema.runResults)
-        .innerJoin(schema.runs, eq(schema.runs.id, schema.runResults.runId))
-        .where(
-          and(
-            eq(schema.runs.projectId, p.id),
-            eq(schema.runResults.type, "test"),
-            eq(schema.runResults.name, name),
-          ),
-        )
-        .orderBy(desc(schema.runs.startedAt))
-        .limit(5);
+      const test = await findTest(p.id, name);
+      const recent = await recentResults(p.id, "test", name);
       return c.json(
         TestDetail.parse({
           description: test.description,
@@ -300,7 +369,7 @@ export const qualityRoutes = newRouter<Vars>()
   .openapi(
     defineRoute("post", "/api/workspaces/:workspace/projects/:project/tests/actions", {
       tags: ["quality"],
-      summary: "Mute, rerun or accept suggested tests",
+      summary: "Mute or rerun tests",
       guard: [...guard, requireProjectRole("developer")],
       body: TestsAction,
     }),
@@ -327,36 +396,34 @@ export const qualityRoutes = newRouter<Vars>()
           label: one ? `Manual · re-run ${one}` : "Manual · run all tests",
         });
       }
-      if (body.action === "add_suggested" && body.model)
-        await db
-          .update(schema.models)
-          .set({ hasTests: true, suggestedTests: [] })
-          .where(and(eq(schema.models.projectId, p.id), eq(schema.models.name, body.model)));
-      if (body.action === "add_all_suggested")
-        await db
-          .update(schema.models)
-          .set({ hasTests: true, suggestedTests: [] })
-          .where(eq(schema.models.projectId, p.id));
       return c.json({ ok: true, run });
     },
   )
   .openapi(
     defineRoute("get", "/api/workspaces/:workspace/projects/:project/tests/:test/rows", {
       tags: ["quality"],
-      summary: "Get sample failing rows for a test",
+      summary: "Get a test's failing rows, or why they are not available",
       guard,
       response: FailingRows,
     }),
-    (c) =>
-      c.json(
-        FailingRows.parse(
-          failingRows(
-            c.req.param("test") as string,
-            c.req.query("model") ?? "model",
-            Number(c.req.query("total") ?? 5),
-          ),
-        ),
-      ),
+    async (c) => {
+      const test = await findTest(c.get("project").id, c.req.param("test") as string);
+      // dbt reports how many rows failed, never which: only the warehouse has them.
+      return c.json(
+        FailingRows.parse({
+          test: test.name,
+          query: test.compiledSql,
+          columns: [],
+          rows: [],
+          total: test.rows,
+          unavailable: `dbt reports how many rows fail a test, not the rows themselves. ${
+            test.compiledSql
+              ? "Run this query in your warehouse to see them."
+              : "The query that finds them appears here after the next run of this test."
+          }`,
+        }),
+      );
+    },
   )
   .openapi(
     defineRoute("get", "/api/workspaces/:workspace/projects/:project/tests/:test/sql", {
@@ -365,12 +432,19 @@ export const qualityRoutes = newRouter<Vars>()
       guard,
       response: CompiledSql,
     }),
-    (c) =>
-      c.json(
-        CompiledSql.parse(
-          compiledSql(c.req.param("test") as string, c.req.query("model") ?? "model"),
-        ),
-      ),
+    async (c) => {
+      const test = await findTest(c.get("project").id, c.req.param("test") as string);
+      return c.json(
+        CompiledSql.parse({
+          test: test.name,
+          path: test.file,
+          sql: test.compiledSql,
+          unavailable: test.compiledSql
+            ? null
+            : "No run has reported this test's SQL yet. It appears here after the next run of this test.",
+        }),
+      );
+    },
   )
 
   // --- Sources -------------------------------------------------------------
@@ -452,25 +526,7 @@ export const qualityRoutes = newRouter<Vars>()
         .where(and(eq(schema.sources.projectId, p.id), eq(schema.sources.name, name)))
         .limit(1);
       if (!src) throw notFound("Source not found");
-      const checks = await db
-        .select({
-          number: schema.runs.number,
-          status: schema.runResults.status,
-          minutes: schema.runResults.rows,
-          finishedAt: schema.runs.finishedAt,
-          startedAt: schema.runs.startedAt,
-        })
-        .from(schema.runResults)
-        .innerJoin(schema.runs, eq(schema.runs.id, schema.runResults.runId))
-        .where(
-          and(
-            eq(schema.runs.projectId, p.id),
-            eq(schema.runResults.type, "source"),
-            eq(schema.runResults.name, name),
-          ),
-        )
-        .orderBy(desc(schema.runs.startedAt))
-        .limit(5);
+      const checks = await recentResults(p.id, "source", name);
       return c.json(
         SourceChecks.parse({
           note: src.note,
@@ -487,7 +543,7 @@ export const qualityRoutes = newRouter<Vars>()
             runId: publicRunId(r.number),
             run: `#${r.number}`,
             status: r.status === "error" ? "error" : r.status === "warn" ? "stale" : "fresh",
-            minutes: r.minutes,
+            minutes: r.freshnessMinutes,
             when: ago(r.finishedAt ?? r.startedAt),
           })),
         }),

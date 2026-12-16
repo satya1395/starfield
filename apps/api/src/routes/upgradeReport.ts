@@ -232,24 +232,33 @@ export const upgradeReportRoutes = newRouter<Vars>().openapi(
     }
     const involvedIds = [...involved];
 
-    // Query 4: the node outcomes of every run in play. The window counts run over all of a
-    // run's nodes, the outer filter keeps only the rows a comparison needs, so the clean
-    // summary can still say how many models and tests the night built.
+    // Query 4: the node outcomes of every run in play. A run can execute a node twice (`dbt seed`,
+    // then `dbt build`), so `last` keeps each node's last result. The window counts cover all of
+    // a run's nodes; the outer filter keeps the rows a comparison needs plus one row per run, so
+    // a night where everything passed and nothing is tested still reports what it built.
     const resultRows = involvedIds.length
       ? (
           await db.execute<ResultRow>(sql`
+            with last as (
+              select distinct on (rr.run_id, rr.type, coalesce(nullif(rr.unique_id, ''), rr.name))
+                     rr.run_id, rr.unique_id, rr.type, rr.name, rr.status
+                from run_results rr
+               where rr.run_id in (${idList(involvedIds)})
+                 and rr.type in ('model', 'seed', 'snapshot', 'test')
+               order by rr.run_id, rr.type, coalesce(nullif(rr.unique_id, ''), rr.name),
+                        rr.step desc, rr.created_at desc
+            )
             select x.run_id, x.unique_id, x.type, x.name, x.status, x.model_count, x.test_count
               from (
-                select rr.run_id, rr.unique_id, rr.type, rr.name, rr.status,
-                       count(*) filter (where rr.type in ('model', 'seed', 'snapshot'))
-                         over (partition by rr.run_id) as model_count,
-                       count(*) filter (where rr.type = 'test')
-                         over (partition by rr.run_id) as test_count
-                  from run_results rr
-                 where rr.run_id in (${idList(involvedIds)})
-                   and rr.type in ('model', 'seed', 'snapshot', 'test')
+                select l.*, row_number() over (partition by l.run_id) as n,
+                       count(*) filter (where l.type in ('model', 'seed', 'snapshot'))
+                         over (partition by l.run_id) as model_count,
+                       count(*) filter (where l.type = 'test')
+                         over (partition by l.run_id) as test_count
+                  from last l
               ) x
-             where x.type = 'test'
+             where x.n = 1
+                or x.type = 'test'
                 or lower(btrim(x.status)) in ('error', 'fail', 'runtime error')`)
         ).rows
       : [];

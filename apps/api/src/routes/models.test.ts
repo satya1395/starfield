@@ -6,6 +6,7 @@ import type {
   ModelDetail,
   ModelRuns,
   ModelSql,
+  NodeStatus,
 } from "@starfield/contracts";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../app";
@@ -96,6 +97,27 @@ async function prepare() {
   });
   return { run, result };
 }
+
+describe("the history note", () => {
+  const note = async (...statuses: NodeStatus[]) => {
+    const { historyNote } = await import("./models");
+    const at = (i: number) => new Date(Date.UTC(2026, 0, 1 + i, 12));
+    return historyNote(statuses.map((status, i) => ({ status, at: at(i) })));
+  };
+
+  it("describes the latest outcome and the streak it belongs to", async () => {
+    expect(await note()).toBe("No builds recorded in this environment yet.");
+    expect(await note("ok", "ok")).toBe("2 clean builds.");
+    // Recovered: not failing any more.
+    expect(await note("fail", "ok", "ok")).toBe("2 clean builds since the last problem.");
+    // A new failure dates from itself, not from the old incident.
+    expect(await note("fail", "ok", "fail", "fail")).toBe("Failing since Jan 3.");
+    expect(await note("warn", "warn", "fail")).toBe("Failing since Jan 3.");
+    // A skipped build did not run the node: it neither ends the streak nor hides it.
+    expect(await note("ok", "fail", "skipped", "fail", "skipped")).toBe("Failing since Jan 2.");
+    expect(await note("skipped")).toBe("Skipped in every recent build.");
+  });
+});
 
 describe("lineage and model detail", () => {
   it("serves the ingested graph and the model's tabs", { timeout: 120_000 }, async (ctx) => {

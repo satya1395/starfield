@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { RUNNER_PROTOCOL_CURRENT } from "@starfield/contracts";
-import { and, eq } from "drizzle-orm";
+import { and, eq, max } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
@@ -67,6 +67,12 @@ let nextNumber = 5000;
 async function heldRun(over: Partial<typeof schema.runs.$inferInsert> = {}) {
   if (!fx) throw new Error("fixture missing");
   const token = randomBytes(32).toString("base64url");
+  // Above every run so far, including the ones the API started and numbered itself.
+  const [top] = await getSystemDb()
+    .select({ n: max(schema.runs.number) })
+    .from(schema.runs)
+    .where(eq(schema.runs.projectId, fx.project.id));
+  nextNumber = Math.max(nextNumber, (top?.n ?? 0) + 1);
   const [run] = await getSystemDb()
     .insert(schema.runs)
     .values({
@@ -764,6 +770,337 @@ describe("job statistics", () => {
     expect(build?.history.length).toBeLessThanOrEqual(30);
     expect(build?.stats.runs30d).toBeGreaterThanOrEqual(40);
     expect(build?.stats.failed30d).toBeGreaterThanOrEqual(4);
+  });
+});
+
+/** A held run with its steps and the results each one reported. */
+async function builtRun(
+  steps: { command: string; nodes: ReturnType<typeof node>[] }[],
+  over: Partial<typeof schema.runs.$inferInsert> = {},
+) {
+  if (!fx) throw new Error("fixture missing");
+  const { run, runner, path } = await heldRun(over);
+  await getSystemDb()
+    .insert(schema.runSteps)
+    .values(
+      steps.map((st, i) => ({
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        index: i + 1,
+        name: st.command,
+        command: st.command,
+      })),
+    );
+  for (const [i, st] of steps.entries()) {
+    const res = await runner(`${path}/results`, post({ step: i + 1, nodes: st.nodes }));
+    expect(res.status).toBe(200);
+  }
+  return {
+    run,
+    runner,
+    path,
+    finish: (status: string) => runner(`${path}/finish`, post({ status, summary: status })),
+  };
+}
+
+const read = async <T>(path: string) => {
+  const res = await user(`${base()}${path}`);
+  expect(res.status).toBe(200);
+  return (await res.json()) as T;
+};
+
+describe("a run the scheduler looked at a moment ago", () => {
+  it("is not closed as lost once its runner is heard from", async () => {
+    if (!fx) return;
+    const { closeLostRun } = await import("../scheduler/index");
+    const now = new Date();
+    const silent = new Date(now.getTime() - 10 * 60_000);
+    const alive = await heldRun({ heartbeatAt: now });
+    const done = await heldRun({ heartbeatAt: silent, status: "succeeded", result: "1 model" });
+    const lost = await heldRun({ heartbeatAt: silent });
+    for (const { run } of [alive, done, lost])
+      await withTenant(fx.workspaceId, () => closeLostRun(run.id, now));
+    const stored = async (id: string) =>
+      (await getSystemDb().select().from(schema.runs).where(eq(schema.runs.id, id)))[0];
+    expect(await stored(alive.run.id)).toMatchObject({ status: "running" });
+    // Its token still works, so the run can finish.
+    expect((await stored(alive.run.id))?.runnerTokenHash).toBeTruthy();
+    expect(await stored(done.run.id)).toMatchObject({ status: "succeeded", result: "1 model" });
+    expect(await stored(lost.run.id)).toMatchObject({ status: "failed", runnerTokenHash: null });
+    await getSystemDb()
+      .update(schema.runs)
+      .set({ status: "cancelled" })
+      .where(eq(schema.runs.id, alive.run.id));
+  });
+
+  it("is not given up on once a runner has claimed it", async () => {
+    if (!fx) return;
+    const { giveUpOnQueuedRun } = await import("../scheduler/index");
+    const { run } = await heldRun();
+    // What the scan read before the claim.
+    await withTenant(fx.workspaceId, () => giveUpOnQueuedRun({ ...run, status: "queued" }));
+    const [after] = await getSystemDb()
+      .select()
+      .from(schema.runs)
+      .where(eq(schema.runs.id, run.id));
+    expect(after?.status).toBe("running");
+    expect(after?.runnerTokenHash).toBe(run.runnerTokenHash);
+  });
+});
+
+describe("what the Tests and Sources screens say", () => {
+  const testName = `accepted_values_${tag}`;
+  const testNode = (status: string, failures = 0) =>
+    node({
+      uniqueId: `test.acme_analytics.${testName}.1`,
+      type: "test",
+      name: testName,
+      status,
+      failures,
+    });
+
+  it("serves a test's own SQL and says failing rows are not available", async () => {
+    if (!fx) return;
+    const first = await builtRun([{ command: "dbt build", nodes: [testNode("fail", 7)] }]);
+    const path = `/tests/${testName}`;
+    const before = await read<{ sql: string; unavailable: string | null }>(`${path}/sql`);
+    expect(before.sql).toBe("");
+    expect(before.unavailable).toMatch(/No run has reported/);
+
+    const manifest = (compiled: string | undefined) =>
+      JSON.stringify({
+        nodes: {
+          [`model.acme_analytics.m_${tag}`]: {
+            name: `m_${tag}`,
+            original_file_path: `models/m_${tag}.sql`,
+          },
+          [`test.acme_analytics.${testName}.1`]: {
+            name: testName,
+            resource_type: "test",
+            original_file_path: "models/schema.yml",
+            attached_node: `model.acme_analytics.m_${tag}`,
+            compiled_code: compiled,
+          },
+        },
+      });
+    const upload = (body: string) =>
+      first.runner(`${first.path}/artifacts/manifest.json`, { method: "POST", body });
+    expect((await upload(manifest("select 1 as bad"))).status).toBe(200);
+    // A later manifest that did not compile the test keeps the SQL there is.
+    expect((await upload(manifest(undefined))).status).toBe(200);
+    expect(await read(`${path}/sql`)).toEqual({
+      test: testName,
+      path: "models/schema.yml",
+      sql: "select 1 as bad",
+      unavailable: null,
+    });
+    const rows = await read<{ rows: unknown[]; total: number; query: string; unavailable: string }>(
+      `${path}/rows`,
+    );
+    expect(rows).toMatchObject({ rows: [], total: 7, query: "select 1 as bad" });
+    expect(rows.unavailable).toMatch(/not the rows themselves/);
+    expect((await user(`${base()}/tests/nope/rows`)).status).toBe(404);
+    expect((await user(`${base()}/tests/nope/sql`)).status).toBe(404);
+    await first.finish("failed");
+  });
+
+  it("has no action that marks a model tested without adding a test", async () => {
+    if (!fx) return;
+    const res = await user(`${base()}/tests/actions`, post({ action: "add_all_suggested" }));
+    expect(res.status).toBe(400);
+  });
+
+  it("links the last full production test run, not a selection, a preview or a running one", async () => {
+    if (!fx) return;
+    const at = (min: number) => new Date(Date.now() + min * 60_000);
+    const full = await builtRun([{ command: "dbt test", nodes: [testNode("pass")] }], {
+      startedAt: at(1),
+    });
+    await full.finish("succeeded");
+    for (const command of [
+      "dbt test --select orders",
+      "dbt build -s orders",
+      "dbt test --exclude tag:slow",
+    ]) {
+      const partial = await builtRun([{ command, nodes: [testNode("pass")] }], {
+        startedAt: at(2),
+      });
+      await partial.finish("succeeded");
+    }
+    const preview = await builtRun([{ command: "dbt test", nodes: [testNode("pass")] }], {
+      startedAt: at(3),
+      environmentId: fx.preview.id,
+    });
+    await preview.finish("succeeded");
+    const running = await builtRun([{ command: "dbt test", nodes: [testNode("pass")] }], {
+      startedAt: at(4),
+    });
+    const page = await read<{ lastFullRun: { number: number } | null }>("/tests?env=prod");
+    expect(page.lastFullRun?.number).toBe(full.run.number);
+    // The test's own history leaves the preview build out too.
+    const recent = await read<{ recent: { run: string }[] }>(`/tests/${testName}/recent`);
+    expect(recent.recent.map((r) => r.run)).not.toContain(`#${preview.run.number}`);
+    await running.finish("succeeded");
+  });
+
+  it("shows a source dbt could not read as an error, and each check's age", async () => {
+    if (!fx) return;
+    const source = `ledger_${tag}.entries`;
+    const check = (status: string, freshnessMinutes: number | null) =>
+      builtRun([
+        {
+          command: "dbt source freshness",
+          nodes: [
+            node({
+              uniqueId: `source.acme_analytics.${source}`,
+              type: "source",
+              name: source,
+              status,
+              freshnessMinutes,
+            }),
+          ],
+        },
+      ]);
+    const state = async () =>
+      (
+        await read<{ sources: { name: string; state: string }[] }>("/sources?env=prod")
+      ).sources.find((x) => x.name === source)?.state;
+    await (await check("pass", 12)).finish("succeeded");
+    expect(await state()).toBe("fresh");
+    // What dbt writes when the query itself fails: no age, and "runtime error" with a space.
+    const failed = await check("runtime error", null);
+    await failed.finish("failed");
+    expect(await state()).toBe("error");
+    const checks = await read<{
+      checks: { run: string; status: string; minutes: number | null }[];
+    }>(`/sources/${source}/checks`);
+    expect(checks.checks.map((c) => [c.status, c.minutes])).toEqual([
+      ["error", null],
+      ["fresh", 12],
+    ]);
+    const badges = await read<{ staleSources: boolean }>("/badges");
+    expect(badges.staleSources).toBe(true);
+    const page = await read<{ lastCheck: { number: number } | null }>("/sources?env=prod");
+    expect(page.lastCheck?.number).toBe(failed.run.number);
+    await (await check("pass", 3)).finish("succeeded");
+    expect(await state()).toBe("fresh");
+  });
+});
+
+describe("a one-off command from the Tests or Models screen", () => {
+  const queued = async (body: unknown) => {
+    const res = await user(`${base()}/tests/actions`, post(body));
+    expect(res.status).toBe(200);
+    const { run } = (await res.json()) as { run: { number: number } };
+    const [row] = await getSystemDb()
+      .update(schema.runs)
+      .set({ status: "cancelled" })
+      .where(
+        and(eq(schema.runs.projectId, fx?.project.id ?? ""), eq(schema.runs.number, run.number)),
+      )
+      .returning();
+    return row;
+  };
+
+  it("refuses an environment that does not exist instead of using the job's", async () => {
+    if (!fx) return;
+    const res = await user(`${base()}/tests/actions`, post({ action: "run_all", env: "stagign" }));
+    expect(res.status).toBe(400);
+    expect(await res.text()).toMatch(/no environment called stagign/);
+  });
+
+  it("never borrows a job on another dbt version for an environment that records lineage", async () => {
+    if (!fx) return;
+    const db = getSystemDb();
+    const inProd = await queued({ action: "run_all", env: "prod" });
+    expect(inProd).toMatchObject({ jobId: fx.job.id, environmentId: fx.prod.id });
+    // Even when the probe is the only job that runs tests.
+    const [probe] = await db
+      .update(schema.jobs)
+      .set({ commands: ["dbt test"] })
+      .where(and(eq(schema.jobs.projectId, fx.project.id), eq(schema.jobs.slug, "probe")))
+      .returning();
+    expect((await queued({ action: "run_all", env: "prod" }))?.jobId).toBe(fx.job.id);
+    // With nothing but the probe left, it may build its own environment and never production.
+    const { jobForCommand } = await import("./quality");
+    const pick = (targetId: string | null) =>
+      jobForCommand(probe ? [probe] : [], {
+        projectLine: "1.11",
+        environments: fx ? [fx.prod, fx.preview] : [],
+        targetId,
+        match: "dbt test",
+      });
+    expect(pick(fx.prod.id)).toBeNull();
+    expect(pick(null)?.id).toBe(probe?.id);
+  });
+
+  it("does not re-run in production a job that has since become a probe", async () => {
+    if (!fx) return;
+    const { createRun } = await import("./runs");
+    const { project, workspaceId, prod, job } = fx;
+    await expect(
+      withTenant(workspaceId, () =>
+        createRun({
+          workspaceId,
+          project,
+          job: { ...job, dbtVersion: "1.9" },
+          environmentId: prod.id,
+          commands: ["dbt build"],
+          overridden: false,
+          user: null,
+        }),
+      ),
+    ).rejects.toThrow(/lineage/);
+  });
+});
+
+describe("what the model screens say", () => {
+  it("counts a run once and keeps another environment's health out", async () => {
+    if (!fx) return;
+    const name = `seeded_${tag}`;
+    const uniqueId = `seed.acme_analytics.${name}`;
+    const built = (status: string, rows: number) =>
+      node({ uniqueId, type: "seed", name, status, rows });
+    const manifest = {
+      nodes: { [uniqueId]: { name, original_file_path: `seeds/${name}.csv` } },
+    };
+    // Every normal run executes a seed twice: `dbt seed`, then `dbt build`.
+    const run = await builtRun([
+      { command: "dbt seed", nodes: [built("success", 5)] },
+      { command: "dbt build", nodes: [built("error", 8)] },
+    ]);
+    await run.runner(`${run.path}/artifacts/manifest.json`, post(manifest));
+    await run.finish("failed");
+
+    type Detail = {
+      history: { number: number; status: string }[];
+      historyNote: string;
+      decision: { tone: string; title: string };
+    };
+    const inProd = await read<Detail>(`/models/${name}?env=prod`);
+    expect(inProd.history).toEqual([{ number: run.run.number, status: "fail" }]);
+    expect(inProd.historyNote).toMatch(/^Failing since /);
+    const runs = await read<{ total: number; rows: { rows: number }[] }>(
+      `/models/${name}/runs?env=prod`,
+    );
+    expect(runs.total).toBe(1);
+    expect(runs.rows.map((r) => r.rows)).toEqual([8]);
+    type Graph = { nodes: { id: string; status: string; rows: number | null }[] };
+    const node_ = async (env: string) =>
+      (await read<Graph>(`/lineage?env=${env}`)).nodes.find((n) => n.id === name);
+    expect(await node_("prod")).toMatchObject({ status: "fail", rows: 8 });
+
+    // A later production run that does not touch the seed still shows its last build there...
+    await (await builtRun([{ command: "dbt test", nodes: [] }])).finish("succeeded");
+    expect(await node_("prod")).toMatchObject({ status: "fail", rows: 8 });
+    // ...but the preview environment, which never built it, does not borrow it.
+    await (
+      await builtRun([{ command: "dbt test", nodes: [] }], { environmentId: fx.preview.id })
+    ).finish("succeeded");
+    expect(await node_("preview")).toMatchObject({ status: "unknown", rows: null });
+    const inPreview = await read<Detail>(`/models/${name}?env=preview`);
+    expect(inPreview.decision).toMatchObject({ tone: "neutral" });
+    expect(inPreview.decision.title).toMatch(/^Never built in this environment/);
   });
 });
 

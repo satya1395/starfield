@@ -27,6 +27,7 @@ import {
   requireUser,
   requireWorkspace,
 } from "../lib/context";
+import { freshnessOf, type SourceAge } from "../lib/freshness";
 import { badRequest, notFound, notImplemented } from "../lib/http";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { assertCanAddEnvironment, SAMPLE_SECRET } from "../lib/plan";
@@ -105,7 +106,7 @@ const ageLabel = (lagMinutes: number): string =>
 function homeTiles(input: {
   production: boolean;
   testAgg: { status: string; n: number }[];
-  sourceRows: { name: string; lagMinutes: number; warnAfter: string; errorAfter: string }[];
+  sourceRows: (SourceAge & { name: string })[];
   durationRows: { id: string; durationMs: number | null; startedAt: Date | null }[];
   mainJobName: string;
   slowest: { name: string; ms: number }[];
@@ -117,12 +118,7 @@ function homeTiles(input: {
   const states = input.sourceRows.map((s) => ({
     name: s.name,
     age: ageLabel(s.lagMinutes),
-    state:
-      s.lagMinutes >= minutes(s.errorAfter)
-        ? ("error" as const)
-        : s.lagMinutes >= minutes(s.warnAfter)
-          ? ("stale" as const)
-          : ("fresh" as const),
+    state: freshnessOf(s),
   }));
   const freshness = input.sourceRows.length
     ? {
@@ -905,11 +901,11 @@ export const projectSettingsRoutes = newRouter<Vars>()
            from sources
           where project_id = ${p.id}
             and (snoozed_until is null or snoozed_until < now())
-            and lag_minutes >= (case
+            and (right(history, 1) = 'f' or lag_minutes >= (case
                   when warn_after like '%h' then replace(warn_after, 'h', '')::int * 60
                   when warn_after like '%d' then replace(warn_after, 'd', '')::int * 1440
                   when warn_after like '%m' then replace(warn_after, 'm', '')::int
-                  else 120 end)
+                  else 120 end))
           order by lag_minutes desc limit 1)
         union all
         (select 'lastfail' as kind, number::text as name, '' as detail,
@@ -947,12 +943,18 @@ export const projectSettingsRoutes = newRouter<Vars>()
       if (staleRow) {
         const [note, lag, warnAfter] = staleRow.detail.split("|");
         const lagMinutes = Number(lag ?? 0);
+        // Not old by its own rule, so it is here because its latest check failed.
+        const unread = lagMinutes < minutes(warnAfter ?? "");
         attention.push({
           id: `att_${staleRow.name}`,
           kind: "source",
           severity: "warning",
-          title: `${staleRow.name} is stale`,
-          body: `Last loaded ${Math.floor(lagMinutes / 60)} h ago · SLA ${warnAfter}${note ? ` · ${note}` : ""}`,
+          title: unread
+            ? `${staleRow.name}: last freshness check failed`
+            : `${staleRow.name} is stale`,
+          body: unread
+            ? `How old its data is is not known until a check succeeds${note ? ` · ${note}` : ""}`
+            : `Last loaded ${Math.floor(lagMinutes / 60)} h ago · SLA ${warnAfter}${note ? ` · ${note}` : ""}`,
           primary: { label: "View source", to: "sources" },
           secondary: { label: "Snooze 1h", action: "snooze" },
         });
@@ -986,6 +988,7 @@ export const projectSettingsRoutes = newRouter<Vars>()
                 lagMinutes: schema.sources.lagMinutes,
                 warnAfter: schema.sources.warnAfter,
                 errorAfter: schema.sources.errorAfter,
+                history: schema.sources.history,
               })
               .from(schema.sources)
               .where(eq(schema.sources.projectId, p.id))
@@ -1119,7 +1122,12 @@ export const projectSettingsRoutes = newRouter<Vars>()
             ),
           ),
         db
-          .select({ lagMinutes: schema.sources.lagMinutes, warnAfter: schema.sources.warnAfter })
+          .select({
+            lagMinutes: schema.sources.lagMinutes,
+            warnAfter: schema.sources.warnAfter,
+            errorAfter: schema.sources.errorAfter,
+            history: schema.sources.history,
+          })
           .from(schema.sources)
           .where(eq(schema.sources.projectId, p.id)),
         db
@@ -1131,7 +1139,7 @@ export const projectSettingsRoutes = newRouter<Vars>()
         ProjectBadges.parse({
           runFailed: lastRun?.status === "failed",
           testsFailed: testsFailedAgg?.n ?? 0,
-          staleSources: sourcesRows.some((s) => s.lagMinutes >= minutes(s.warnAfter)),
+          staleSources: sourcesRows.some((s) => freshnessOf(s) !== "fresh"),
           openIssues: issuesAgg?.n ?? 0,
         }),
       );

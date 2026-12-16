@@ -27,7 +27,7 @@ import {
   type User,
 } from "../lib/context";
 import { finalizeRun } from "../lib/finalizeRun";
-import { conflict, notFound } from "../lib/http";
+import { badRequest, conflict, notFound } from "../lib/http";
 import { launchRunners } from "../lib/launcher";
 import { readStepLogs, streamRunLogs } from "../lib/logStream";
 import { defineRoute, newRouter } from "../lib/openapi";
@@ -64,6 +64,21 @@ export async function createRun(opts: {
   // here, so this is the one place a spent or ended trial stops new runs.
   await assertCanRun(opts.workspaceId);
   const db = getDb();
+  // The job may have become an upgrade probe since the caller's run was planned (a re-run builds
+  // the original's environment with the job as it is now). Another dbt version never builds where
+  // lineage is recorded: its models would replace the project's.
+  const line = asDbtLine(opts.project.dbtVersion);
+  if (opts.job.dbtVersion && asDbtLine(opts.job.dbtVersion) !== line) {
+    const [environment] = await db
+      .select({ contributesToLineage: schema.environments.contributesToLineage })
+      .from(schema.environments)
+      .where(eq(schema.environments.id, opts.environmentId))
+      .limit(1);
+    if (environment?.contributesToLineage)
+      throw badRequest(
+        `${opts.job.name} builds on dbt ${opts.job.dbtVersion}, so it cannot run in an environment that contributes to lineage.`,
+      );
+  }
   // Run numbers are per project and unique: lock the project row so two runs started at the same
   // moment are numbered one after the other instead of both taking max + 1.
   await db
