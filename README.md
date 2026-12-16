@@ -89,8 +89,8 @@ read and run on its own. The table shows what is in the repository today.
 | 1 | Foundation | Read the design; build and test the repository | Shipped |
 | 2 | Workspaces and the core API | Sign in, create a workspace, add a project, a warehouse connection and environments | Shipped |
 | 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | Shipped |
-| 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | In progress |
-| 5 | Web console | Do all of the above from a browser instead of the API | Planned |
+| 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Shipped |
+| 5 | Web console | Do all of the above from a browser instead of the API | In progress |
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Planned |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
