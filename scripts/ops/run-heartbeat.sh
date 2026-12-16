@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fails when a stage has enabled jobs due at least daily but no scheduled run of them has succeeded
-# in 26 hours. See the SQL
+# Fails when the scheduler fired jobs in the last 26 hours but none of their scheduled runs
+# succeeded, or when a job is more than an hour overdue (the scheduler is not firing). See the SQL
 # alongside for why this exists. psql is preinstalled on GitHub's ubuntu runners; the connection
 # string never reaches the log, and psql's own stderr is scrubbed in case it echoes one.
 set -uo pipefail
@@ -12,12 +12,16 @@ out=$(psql "$DATABASE_URL" -At -F'|' -f "$here/run-heartbeat.sql" 2> >(sed 's#po
 status=$?
 [ $status -eq 0 ] || { echo "$stage: could not query the database"; exit 2; }
 
-IFS='|' read -r jobs good last expired <<< "$out"
-echo "$stage: $jobs job(s) due daily or more, $good good scheduled run(s) in 26h, last scheduled run $last"
+IFS='|' read -r fired good overdue last expired <<< "$out"
+echo "$stage: $fired job(s) fired in 26h, $good good scheduled run(s) of them, $overdue overdue, last scheduled run $last"
 [ "$expired" = "-" ] || echo "$stage: WORKSPACES PAST THEIR TRIAL: $expired"
 
-if [ "$jobs" -eq 0 ]; then
-  echo "$stage: no enabled job is due daily or more often, so nothing is expected"
+if [ "$overdue" -gt 0 ]; then
+  echo "$stage: SCHEDULER NOT FIRING — $overdue job(s) more than an hour past their next run"
+  exit 1
+fi
+if [ "$fired" -eq 0 ]; then
+  echo "$stage: no job was due in the last 26 hours, so nothing is expected"
   exit 0
 fi
 if [ "$good" -eq 0 ]; then

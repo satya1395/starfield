@@ -306,8 +306,9 @@ checkout holds, so it would report the local build rather than the stage — add
 Two more scheduled checks watch a running stage from outside AWS: `.github/workflows/uptime.yml`
 (every 15 minutes, opens an issue when any address in the repository variable `UPTIME_URLS` is
 down; list each stage's console and its `/api/health`) and `.github/workflows/run-heartbeat.yml`
-(daily: a stage with enabled jobs due at least once a day must have a scheduled run of one of them
-that succeeded in the last 26 hours; weekly jobs are not expected in that window). "Is it up?" and "is it doing work?" are different questions; an
+(daily: if the scheduler fired any job in the last 26 hours, one of those jobs must have a
+scheduled run that succeeded in that window, and no job may be more than an hour past its next run;
+it reads the scheduler's own fire times, so a weekly job expects nothing between its runs). "Is it up?" and "is it doing work?" are different questions; an
 API that answers 200 while every scheduled run is refused looks healthy to the first check only.
 
 ## Secrets
