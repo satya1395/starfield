@@ -56,6 +56,17 @@ describe("projects routes", () => {
     const cookie = await signIn(OWNER);
     const res = await get(`${base}/search-index`, cookie);
     expect(res.status).toBe(200);
-    SearchIndex.parse(await res.json());
+    const index = SearchIndex.parse(await res.json());
+    expect(index.tests.map((t) => t.name)).toContain("not_null_orders_customer_id");
+    expect(index.sources.map((s) => s.name)).toContain("stripe.payments");
+  });
+
+  it("lists only the project's own tests and sources", async (ctx) => {
+    if (!(await dbReachable())) return ctx.skip();
+    const cookie = await signIn(OWNER);
+    const other = base.replace("acme-analytics", "finance-dw");
+    const index = SearchIndex.parse(await (await get(`${other}/search-index`, cookie)).json());
+    expect(index.tests).toEqual([]);
+    expect(index.sources).toEqual([]);
   });
 });

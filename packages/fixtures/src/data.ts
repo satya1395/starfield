@@ -154,7 +154,10 @@ export function projectDetail(workspace: string, slug: string): ProjectDetail | 
 }
 
 // --- Runs live in ./runs (list + detail state machine) ------------------
+import { mockLineageGraph } from "./lineage";
 import { runsForEnv, startRun } from "./runs";
+import { seededSources } from "./sources";
+import { seededTests } from "./testsPage";
 
 export { startRun };
 
@@ -348,25 +351,10 @@ export const searchIndex: SearchIndex = {
     label: `#${r.number} · ${r.job}`,
     meta: `${r.status} · ${r.when}`,
   })),
-  tests: [
-    { id: "t1", name: "not_null_orders_customer_id", model: "fct_orders" },
-    { id: "t2", name: "unique_payments_id", model: "stg_stripe__payments" },
-    { id: "t3", name: "accepted_values_orders_status", model: "fct_orders" },
-    { id: "t4", name: "relationships_orders_customers", model: "fct_orders" },
-  ],
-  sources: [
-    { id: "s1", name: "stripe.payments", loader: "Fivetran" },
-    { id: "s2", name: "salesforce.accounts", loader: "Fivetran" },
-    { id: "s3", name: "postgres.orders", loader: "Airbyte" },
-  ],
-  models: [
-    { id: "m1", name: "fct_orders", path: "models/marts/fct_orders.sql" },
-    { id: "m2", name: "dim_customers", path: "models/marts/dim_customers.sql" },
-    {
-      id: "m3",
-      name: "stg_stripe__payments",
-      path: "models/staging/stripe/stg_stripe__payments.sql",
-    },
-    { id: "m4", name: "int_orders_joined", path: "models/intermediate/int_orders_joined.sql" },
-  ],
+  // The same rows the Tests, Sources and Lineage screens list, so every result opens on something.
+  tests: seededTests.map((t) => ({ id: t.name, name: t.name, model: t.model })),
+  sources: seededSources.map((s) => ({ id: s.name, name: s.name, loader: s.loader })),
+  models: mockLineageGraph.nodes
+    .filter((n) => n.kind === "model")
+    .map((n) => ({ id: n.id, name: n.id, path: `models/${n.folder}/${n.id}.sql` })),
 };

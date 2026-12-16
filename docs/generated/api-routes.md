@@ -83,8 +83,8 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/workspaces/:workspace/projects/:project`](../../apps/api/src/routes/projects.ts#L46) | `ProjectDetail` |
-| GET | [`/api/workspaces/:workspace/projects/:project/search-index`](../../apps/api/src/routes/projects.ts#L87) | `SearchIndex` |
+| GET | [`/api/workspaces/:workspace/projects/:project`](../../apps/api/src/routes/projects.ts#L45) | `ProjectDetail` |
+| GET | [`/api/workspaces/:workspace/projects/:project/search-index`](../../apps/api/src/routes/projects.ts#L86) | `SearchIndex` |
 
 ## [routes/projectSettings.ts](../../apps/api/src/routes/projectSettings.ts)
 

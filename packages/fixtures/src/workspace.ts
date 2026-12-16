@@ -285,7 +285,7 @@ export function saveGovernance(slug: string, input: GovernanceInput) {
 
 export function workspaceProjectsAction(body: WorkspaceProjectsAction) {
   for (const id of body.ids) {
-    const p = wsProjects.find((x) => x.id === id);
+    const p = wsProjects.find((x) => x.id === id || x.slug === id);
     if (!p) continue;
     if (body.action === "pause") {
       p.paused = true;
@@ -295,7 +295,12 @@ export function workspaceProjectsAction(body: WorkspaceProjectsAction) {
       p.paused = false;
       p.health = "healthy";
     }
-    if (body.action === "delete") wsProjects.splice(wsProjects.indexOf(p), 1);
+    if (body.action === "delete") {
+      wsProjects.splice(wsProjects.indexOf(p), 1);
+      const shown = switcherProjects["acme-data"];
+      const i = shown?.findIndex((x) => x.slug === p.slug) ?? -1;
+      if (i >= 0) shown?.splice(i, 1);
+    }
     syncSwitcher(p);
   }
   return { ok: true };
