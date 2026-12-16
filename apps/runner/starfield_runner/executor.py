@@ -16,7 +16,7 @@ import yaml
 
 from .api import ApiClient, ApiError
 from .config import Config
-from .dbt_lines import dbt_binary, describe as describe_dbt
+from .dbt_lines import dbt_binary, describe as describe_dbt, dbt_environ
 from .dbt_log import LogLine, parse_line, render_text
 from .results import describe, load_run_results, load_sources, merge_steps, summarize
 
@@ -270,7 +270,7 @@ class RunContext:
 
     # --- steps ---------------------------------------------------------------
     def _env(self) -> dict[str, str]:
-        env = {**os.environ, **self.spec.get("envVars", {})}
+        env = {**dbt_environ(), **self.spec.get("envVars", {})}
         env["DBT_PROFILES_DIR"] = str(self.workdir / ".dbt")
         env["DBT_SEND_ANONYMOUS_USAGE_STATS"] = "false"
         env["DBT_USE_COLORS"] = "false"

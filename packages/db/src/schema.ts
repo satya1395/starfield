@@ -557,6 +557,8 @@ export const tests = pgTable(
     file: text("file").notNull().default(""),
     owner: text("owner").notNull().default(""),
     config: jsonb("config").$type<{ key: string; value: string }[]>().notNull().default([]),
+    /** The SQL dbt last compiled for this test, from the manifest; "" until a run reports it. */
+    compiledSql: text("compiled_sql").notNull().default(""),
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
     ...timestamps,
   },

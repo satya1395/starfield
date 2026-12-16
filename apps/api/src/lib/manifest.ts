@@ -46,13 +46,22 @@ export interface ManifestNode {
   suggestedTests: string[];
 }
 
+export interface ManifestTest {
+  name: string;
+  /** Name of the model, seed, snapshot or source it checks. */
+  model: string;
+  /** Repo-relative path of the file that declares it. */
+  file: string;
+  /** The SQL dbt ran for it; "" when the command that wrote the manifest did not compile it. */
+  sql: string;
+}
+
 export interface ParsedManifest {
   /** dbt version the manifest was written by, when it says. */
   dbtVersion: string;
   generatedAt: string | null;
   nodes: ManifestNode[];
-  /** Test name → the name of the model, seed, snapshot or source it checks. */
-  testModels: Record<string, string>;
+  tests: ManifestTest[];
 }
 
 type Json = Record<string, unknown>;
@@ -155,7 +164,7 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
   // Which tests hit which node/column, so a column can show its tests without a second pass.
   const testsByNode = new Map<string, string[]>();
   const testsByColumn = new Map<string, string[]>();
-  const testTargets = new Map<string, string>();
+  const testNodes = new Map<string, { target: string; node: Json }>();
   for (const [uniqueId, value] of Object.entries(rawNodes)) {
     if (!uniqueId.startsWith("test.")) continue;
     const node = obj(value);
@@ -164,7 +173,7 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
     if (!target) continue;
     const label = testLabel(node);
     const testName = str(node.name);
-    if (testName) testTargets.set(testName, target);
+    if (testName) testNodes.set(testName, { target, node });
     testsByNode.set(target, [...(testsByNode.get(target) ?? []), label]);
     const column = str(node.column_name) || str(obj(obj(node.test_metadata).kwargs).column_name);
     if (column) {
@@ -251,17 +260,23 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
   nodes.sort((a, b) => a.name.localeCompare(b.name));
 
   const nameOf = new Map(nodes.map((n) => [n.uniqueId, n.name]));
-  const testModels: Record<string, string> = {};
-  for (const [test, target] of testTargets) {
-    const name = nameOf.get(target);
-    if (name) testModels[test] = name;
+  const tests: ManifestTest[] = [];
+  for (const [name, { target, node }] of testNodes) {
+    const model = nameOf.get(target);
+    if (model)
+      tests.push({
+        name,
+        model,
+        file: str(node.original_file_path),
+        sql: str(node.compiled_code) || str(node.compiled_sql),
+      });
   }
 
   return {
     dbtVersion: str(metadata.dbt_version),
     generatedAt: str(metadata.generated_at) || null,
     nodes,
-    testModels,
+    tests,
   };
 }
 

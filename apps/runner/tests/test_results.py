@@ -96,3 +96,15 @@ def test_merge_steps_counts_each_node_once():
     merged = merge_steps([[seed], [dict(seed, status="skipped"), model, test]])
     s = summarize(merged)
     assert s["models"] == 2 and s["models_skipped"] == 1 and s["tests"] == 1 and s["test_warn"] == 1
+
+
+def test_a_source_dbt_could_not_read_is_an_error(tmp_path):
+    """dbt writes "runtime error" and no age for it; it must not pass for a healthy check."""
+    (tmp_path / "sources.json").write_text(
+        json.dumps({"results": [{"unique_id": "source.acme.stripe.payments", "status": "runtime error", "error": "Table payments does not exist"}]})
+    )
+    nodes = load_sources(tmp_path)
+    assert nodes[0]["status"] == "error"
+    assert nodes[0]["freshnessMinutes"] is None
+    assert nodes[0]["message"] == "Table payments does not exist"
+    assert summarize(nodes)["source_error"] == 1

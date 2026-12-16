@@ -1,6 +1,8 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app";
-import { env } from "./env";
+import { startRunSimulator } from "./dev/simulator";
+import { env, isProd, schedulerInProcess } from "./env";
+import { startScheduler } from "./scheduler";
 
 const app = createApp();
 
@@ -15,3 +17,6 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.exit(0);
   });
 }
+
+if (!isProd && env.RUN_SIMULATOR === "true") startRunSimulator();
+if (schedulerInProcess) startScheduler();

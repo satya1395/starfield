@@ -26,7 +26,7 @@ import { startCheck } from "../lib/checkRuns";
 import { finalizeRun } from "../lib/finalizeRun";
 import { cloneToken } from "../lib/github";
 import { badRequest, notFound, unauthorized, upgradeRequired } from "../lib/http";
-import { ingestManifest, parseManifest } from "../lib/manifest";
+import { ingestManifest, type ParsedManifest, parseManifest } from "../lib/manifest";
 import { metric } from "../lib/metrics";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { profileFor, resolveSecret } from "../lib/secrets";
@@ -282,9 +282,9 @@ async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
       const catalog =
         name === "catalog.json" ? parsedJson : await storedJson(run.id, "catalog.json");
       const parsed = parseManifest(manifest, catalog);
-      // Which model each test checks comes from the manifest, never from the test's name.
+      // Which model each test checks, and its SQL, come from the manifest, never from its name.
       if (name === "manifest.json" && environment.ingest)
-        await linkTestsToModels(run.projectId, parsed.testModels);
+        await describeTests(run.projectId, parsed.tests);
       if (!environment.ingest || parsed.nodes.length === 0) return;
       const result = await ingestManifest({
         workspaceId: run.workspaceId,
@@ -339,14 +339,19 @@ export async function bufferUpTo(
   return { bytes: null, rest };
 }
 
-/** Sets `tests.model` from the manifest's test → model map. */
-async function linkTestsToModels(projectId: string, testModels: Record<string, string>) {
-  const entries = Object.entries(testModels);
-  if (!entries.length) return;
+/**
+ * Copies what the manifest knows about each test onto its row: the model it checks, the file that
+ * declares it and the SQL dbt ran for it. dbt compiles only the tests a command selects, so a
+ * manifest without a test's SQL leaves the SQL from the last one that had it.
+ */
+async function describeTests(projectId: string, tests: ParsedManifest["tests"]) {
+  if (!tests.length) return;
   await getDb().execute(sql`
-    update tests t set model = m.model, updated_at = now()
-      from (select * from jsonb_each_text(${JSON.stringify(testModels)}::jsonb)) as m(name, model)
-     where t.project_id = ${projectId} and t.name = m.name and t.model <> m.model`);
+    update tests t set model = m.model, file = coalesce(nullif(m.file, ''), t.file),
+           compiled_sql = coalesce(nullif(m.sql, ''), t.compiled_sql), updated_at = now()
+      from jsonb_to_recordset(${JSON.stringify(tests)}::jsonb)
+           as m(name text, model text, file text, sql text)
+     where t.project_id = ${projectId} and t.name = m.name`);
 }
 
 /**
@@ -828,6 +833,9 @@ export const runnerRoutes = router
     async (c) => {
       const run = c.get("run");
       const body = RunnerResultsBatch.parse(await c.req.json());
+      // dbt's word for a source it could not read. Stored as an error, like every other failure,
+      // so nothing that reads results can take it for a check that passed.
+      for (const nd of body.nodes) if (/^runtime[ _]error$/i.test(nd.status)) nd.status = "error";
       const db = getDb();
       if (body.nodes.length)
         await db.insert(schema.runResults).values(
@@ -909,7 +917,12 @@ export const runnerRoutes = router
           const ch = nd.status === "error" ? "f" : nd.status === "warn" ? "w" : "g";
           // `freshnessMinutes` is dbt's age for the source; `rows` stays what its name says.
           const lagMinutes = nd.freshnessMinutes ?? src?.lagMinutes ?? 0;
-          const loadedAt = parsedDate(nd.maxLoadedAt);
+          // A check that could not read the source says nothing about when it was loaded.
+          const loadedAt =
+            parsedDate(nd.maxLoadedAt) ??
+            (nd.freshnessMinutes == null
+              ? (src?.lastLoadedAt ?? null)
+              : new Date(Date.now() - lagMinutes * 60_000));
           // dbt's own rules for this source, when it has them: Home judges health by the saved
           // thresholds, so they must be the ones dbt used for this result's status.
           const thresholds = {
@@ -922,7 +935,7 @@ export const runnerRoutes = router
               .set({
                 history: `${src.history.slice(1)}${ch}`,
                 lagMinutes,
-                lastLoadedAt: loadedAt ?? new Date(Date.now() - lagMinutes * 60_000),
+                lastLoadedAt: loadedAt,
                 note: nd.message || src.note,
                 ...thresholds,
                 updatedAt: new Date(),
@@ -938,7 +951,7 @@ export const runnerRoutes = router
                 name: nd.name,
                 loader: "",
                 lagMinutes,
-                lastLoadedAt: loadedAt ?? new Date(Date.now() - lagMinutes * 60_000),
+                lastLoadedAt: loadedAt,
                 note: nd.message,
                 ...thresholds,
                 // One real result; "." is a check that never happened, drawn as empty.

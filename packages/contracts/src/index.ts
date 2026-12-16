@@ -782,14 +782,23 @@ export type RunActionResult = z.infer<typeof RunActionResult>;
 // Shared detail views for tests and models (used by Run detail, Tests, Issues)
 export const FailingRows = z.object({
   test: z.string(),
+  /** The SQL that finds the rows, or "" when no run has reported it yet. */
   query: z.string(),
   columns: z.array(z.string()),
   rows: z.array(z.array(z.string().nullable())),
   total: z.number().int(),
+  /** Why there are no rows to show, in words for the reader; null when `rows` are real. */
+  unavailable: z.string().nullable().default(null),
 });
 export type FailingRows = z.infer<typeof FailingRows>;
 
-export const CompiledSql = z.object({ test: z.string(), path: z.string(), sql: z.string() });
+export const CompiledSql = z.object({
+  test: z.string(),
+  path: z.string(),
+  sql: z.string(),
+  /** Why there is no SQL to show, in words for the reader; null when `sql` is dbt's own. */
+  unavailable: z.string().nullable().default(null),
+});
 export type CompiledSql = z.infer<typeof CompiledSql>;
 
 // ---------------------------------------------------------------------------
@@ -1137,6 +1146,7 @@ export const TestsPage = z.object({
   total: z.number().int(),
   modelsTotal: z.number().int(),
   covered: z.number().int(),
+  /** Latest run whose command ran every test, not a selection; `null` if none has. */
   lastFullRun: z.object({ id: z.string(), number: z.number().int(), when: z.string() }).nullable(),
   uncovered: z.array(UncoveredModel),
   /** False when the requested environment has no test results of its own. */
@@ -1145,9 +1155,8 @@ export const TestsPage = z.object({
 export type TestsPage = z.infer<typeof TestsPage>;
 
 export const TestsAction = z.object({
-  action: z.enum(["mute", "unmute", "rerun", "run_all", "add_suggested", "add_all_suggested"]),
+  action: z.enum(["mute", "unmute", "rerun", "run_all"]),
   test: z.string().optional(),
-  model: z.string().optional(),
   env: z.string().optional(),
 });
 export type TestsAction = z.infer<typeof TestsAction>;

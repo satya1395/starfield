@@ -2,8 +2,12 @@
 
 ## What we are building
 
-starfield is an **open-source, self-hosted alternative to dbt Cloud**. A company installs it in
-its own AWS account, and every data team gets a place to run their dbt projects:
+starfield is an **open-source, self-hosted platform that turns questions into trusted data**. A
+business user asks a question and gets an answer. An answer worth keeping becomes a dbt model, its
+tests and a dashboard, in a pull request that the data team reviews.
+
+That needs a dependable place to run dbt first, so version 1.0 is exactly that. A company installs
+it in its own AWS account, and every data team gets a place to run their dbt projects:
 
 1. Connect a dbt project's GitHub repository and a warehouse (Snowflake, BigQuery, Postgres,
    Redshift, Databricks, DuckDB/MotherDuck).
@@ -23,17 +27,20 @@ credentials or runs.
 |---|---|---|---|
 | 1 | Foundation | Read the design; build and test the repository | Shipped |
 | 2 | Workspaces and the core API | Sign in, create a workspace, add a project, a warehouse connection and environments | Shipped |
-| 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | In progress |
-| 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Planned |
+| 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | Shipped |
+| 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | In progress |
 | 5 | Web console | Do all of the above from a browser instead of the API | Planned |
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Planned |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
-| 9 | AI assistance through MCP | Point your own LLM at your projects' lineage, runs and failures to write models and fix failures | Planned |
-| 10 | Ask questions no pipeline was built for | An assistant answers a new question by composing dbt SQL over your models in a sandbox, with a budget, and says how far to trust the answer | Planned |
-| 11 | Remember what was asked | Answers are kept per team and reused until a model they depend on is rebuilt | Planned |
-| 12 | Grow the project from real questions | An answer people keep using becomes a tested dbt model, proposed as a pull request for a human to review | Planned |
-| 13 | Governed metrics and agent cost | Ask for metrics by name through dbt's semantic layer; see what assistants cost each team | Planned |
+| 9 | Ask a question | Ask in plain English and get an answer with its SQL, its sources, its assumptions and how far to trust it | Planned |
+| 10 | Turn an answer into a model | Promote an answer to tested dbt models in a pull request, with proof that the model returns the same number | Planned |
+| 11 | Dashboards as code | Keep answers as live dashboards, stored in the project's repository and reviewed like models | Planned |
+| 12 | Metrics and memory | Define a metric once, correct it once, and have every later answer use it | Planned |
+| 13 | Files and S3 | Ask questions of CSV, Parquet and JSON files with DuckDB, without a warehouse | Planned |
+| 14 | Use it from your own assistant | Reach the same questions, lineage and failures from your own LLM client through MCP | Planned |
+
+After 1.0, work starts at milestone 9; 7 and 8 are picked up as installs need them.
 
 Milestones 1 to 6 make up version 1.0. They are built in this order, backend first, and each
 one works on its own before the next starts.
@@ -117,64 +124,72 @@ From an empty AWS account to a running install, and safe upgrades afterwards.
 - The metadata database on Amazon RDS inside your own account instead of Neon.
 - Compute-minute reports per team, for chargeback.
 
-### Toward an agentic data layer (milestones 9–13)
+### From question to trusted data (milestones 9 to 14)
 
-Today an AI assistant that works with data starts every session from nothing: it does not know
-which models exist, what they mean, whether they are healthy, or what was already asked, and a
-question nobody built a pipeline for has no safe way to be answered. starfield already holds most
-of what an assistant needs: lineage, compiled SQL, run and test history, open issues, owners, and
-a tenant boundary per team. Milestones 9 to 13 make that knowledge usable by assistants, one
-step at a time. Each step is useful on its own.
+Today a new question waits for someone to build a model for it. Chat tools answer faster, but
+nobody can check the number a month later. starfield already holds what a trustworthy answer
+needs: the project's models and lineage, the health of their last build and tests, the runner that
+executes dbt, and the pull request checks.
 
 Throughout:
-- Teams bring their own LLM and client; starfield provides the tools and the guardrails.
-- An assistant acts with the caller's own project roles, never more.
-- The warehouse runs every query; starfield adds no query engine.
-- An assistant never merges a pull request or writes to production schemas; a person does.
+- Every answer shows its SQL, what it read, what it assumed and how fresh the data is.
+- The warehouse runs every query and its grants apply. starfield keeps the questions, the SQL and
+  the summaries, not copies of tables.
+- A person merges. The assistant never merges a pull request or writes to a production schema.
+- The company chooses the LLM provider and supplies its own key.
 
-### 9. AI assistance through MCP
+### 9. Ask a question
+
+- **Chat in the console**: ask, get an answer with a chart, then follow up ("split by region").
+- **Existing models first**: the assistant answers from the project's models with `ref()`, falls
+  back to raw sources, and labels which it did: governed, derived or exploratory.
+- **It asks when a term is ambiguous**, instead of guessing which "revenue" was meant.
+- **Query sessions**: a container stays up for the length of a conversation, so follow-ups do not
+  wait for a new one to start. It serves one person in one workspace and is then destroyed.
+- **Read-only, with limits**: a separate least-privilege warehouse role, a row limit and a timeout.
+- **An accuracy suite**: questions with known answers, run on every change to the assistant.
+- It opens to project developers first. Business users follow once queries run under each person's
+  own warehouse login, so nobody sees data through starfield that they could not see without it.
+
+### 10. Turn an answer into a model
+
+- **Promote** writes the models, tests and documentation for an answer, in the project's style.
+- starfield builds them in a development schema and **compares the new model's number with the
+  answer it came from**. A mismatch stops the promotion.
+- It opens a pull request with the question, both numbers and the test results. The usual checks
+  run, and a person reviews and merges.
+- Promotion is a person's choice. Questions that keep coming back are suggested, never promoted
+  automatically, so reviewers are not flooded.
+
+### 11. Dashboards as code
+
+- A dashboard is a file in the project's repository: its queries and its chart specifications.
+- The console draws it and runs its queries with the viewer's own access.
+- Each tile shows its lineage, from the chart to the models and sources behind it, and whether
+  they are healthy.
+
+### 12. Metrics and memory
+
+- Metrics are defined in dbt's semantic layer, proposed from answers and reviewed in Git.
+- A correction such as "exclude test accounts" becomes a proposed change to the metric, so it
+  applies to every later answer.
+- Past questions are kept per workspace. An answer is reused until a model it depends on is rebuilt.
+- Cost per question and per team, with a budget.
+
+### 13. Files and S3
+
+- Query CSV, Parquet and JSON files in a company's own S3 bucket in place, through an IAM role it
+  creates.
+- The same chat, models, pull requests and dashboards, with DuckDB as the engine.
+
+### 14. Use it from your own assistant
 
 Needs API tokens (milestone 7), which the MCP server authenticates with.
 
-- **Context over MCP (first, alone)**: a read-only MCP server on the API, behind the same guards
-  as the console. Tools to search and describe models, follow lineage, and read runs, logs and
-  open issues, with a trust status per model computed from its last build, tests, freshness and
-  issues. No warehouse access, so no new risk.
-- **Write models with context**: the assistant sees the project's existing models, sources,
-  tests and conventions, so what it writes fits the project.
-- **Investigate and fix failures**: from a failed run, the assistant gets the failing model or
-  test, the error, the logs and what changed since the last good run, then proposes a fix as a
-  pull request through the GitHub App.
-
-### 10. Ask questions no pipeline was built for
-
-- A **sandbox** environment kind: a least-privilege warehouse role, schemas that expire, and a
-  budget per session; above it, a person approves.
-- **Ad-hoc runs**: the assistant writes SQL with `ref()` over existing models, and the runner
-  executes it with `dbt show --inline`. Because dbt compiles it, every answer knows which
-  models it used.
-- **Every answer says how far to trust it**: governed (an existing model or metric), derived
-  (new SQL over healthy models) or exploratory, with the health and freshness of what it read.
-- Every statement is tagged, so its warehouse cost is attributed to the team and the session.
-
-### 11. Remember what was asked
-
-- Questions and answers are stored per workspace, under the same row-level security.
-- An answer is reused until a model it depends on is rebuilt, so there is nothing to expire by
-  hand.
-- Teams mark answers right or wrong, and see in the console what assistants have been asked.
-
-### 12. Grow the project from real questions
-
-- An answer that keeps being reused and accepted becomes a candidate model.
-- starfield proposes it as a pull request with tests and documentation. The project's usual
-  checks run, and a person reviews and merges it.
-
-### 13. Governed metrics and agent cost
-
-- Ingest dbt semantic models and metrics, so assistants ask for a metric by name and get the
-  governed number through MetricFlow.
-- Cost per answer and per team, for chargeback of assistant use.
+- An MCP server exposes the same tools the console's assistant uses, with the caller's own project
+  roles.
+- From a failed run, an assistant gets the failing model or test, the error, the logs and what
+  changed, and can propose a fix as a pull request.
 
 ## Good first contributions
 
@@ -196,7 +211,8 @@ Off by default; a company using starfield internally does not need them.
 
 - A hosted version of starfield.
 - Running tools other than dbt.
-- A chat interface or an agent runtime: teams bring their own.
-- A query engine, a data catalog, or a SQL firewall: the warehouse runs queries and its grants
-  decide what a sandbox may read.
+- A drag-and-drop dashboard designer: dashboards are code, generated and then reviewed.
+- Ingestion and connectors: other tools load the data.
+- A query engine, a data catalog, or a SQL firewall: the warehouse (or DuckDB, for files) runs
+  queries, and its grants decide what a person may read.
 - Letting an assistant merge its own pull requests or write to production schemas.

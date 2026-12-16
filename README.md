@@ -88,17 +88,18 @@ read and run on its own. The table shows what is in the repository today.
 |---|---|---|---|
 | 1 | Foundation | Read the design; build and test the repository | Shipped |
 | 2 | Workspaces and the core API | Sign in, create a workspace, add a project, a warehouse connection and environments | Shipped |
-| 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | In progress |
-| 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Planned |
+| 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | Shipped |
+| 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | In progress |
 | 5 | Web console | Do all of the above from a browser instead of the API | Planned |
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Planned |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
-| 9 | AI assistance through MCP | Point your own LLM at your projects' lineage, runs and failures to write models and fix failures | Planned |
-| 10 | Ask questions no pipeline was built for | An assistant answers a new question by composing dbt SQL over your models in a sandbox, with a budget, and says how far to trust the answer | Planned |
-| 11 | Remember what was asked | Answers are kept per team and reused until a model they depend on is rebuilt | Planned |
-| 12 | Grow the project from real questions | An answer people keep using becomes a tested dbt model, proposed as a pull request for a human to review | Planned |
-| 13 | Governed metrics and agent cost | Ask for metrics by name through dbt's semantic layer; see what assistants cost each team | Planned |
+| 9 | Ask a question | Ask in plain English and get an answer with its SQL, its sources, its assumptions and how far to trust it | Planned |
+| 10 | Turn an answer into a model | Promote an answer to tested dbt models in a pull request, with proof that the model returns the same number | Planned |
+| 11 | Dashboards as code | Keep answers as live dashboards, stored in the project's repository and reviewed like models | Planned |
+| 12 | Metrics and memory | Define a metric once, correct it once, and have every later answer use it | Planned |
+| 13 | Files and S3 | Ask questions of CSV, Parquet and JSON files with DuckDB, without a warehouse | Planned |
+| 14 | Use it from your own assistant | Reach the same questions, lineage and failures from your own LLM client through MCP | Planned |
 
 What each milestone contains, and what comes after: [ROADMAP.md](ROADMAP.md).
 
@@ -131,14 +132,14 @@ DuckDB.
 
 ### Can my team use its own LLM with starfield?
 
-That is milestone 9 on the [roadmap](ROADMAP.md). starfield already holds the context an assistant
-needs to be right rather than plausible: each project's manifest and lineage, run history, logs,
-the exact model or test that failed and why, and who owns what. An MCP server will let a team point
-the LLM it already uses at that context. It can then write models that fit the project, investigate
-a failed run, and propose the fix.
+It will. The assistant in milestone 9 on the [roadmap](ROADMAP.md) uses the LLM provider and key
+your company chooses. Milestone 14 adds an MCP server, so a team can also reach starfield from the
+LLM client it already uses.
 
-The MCP server answers with the caller's own project roles, so a team's assistant sees only what
-that team may see. Nothing leaves your infrastructure unless you send it to your own model.
+starfield already holds the context an assistant needs to be right rather than plausible: each
+project's manifest and lineage, run history, logs, the exact model or test that failed and why,
+and who owns what. An assistant works with the caller's own project roles. What it reads goes only
+to the provider you configure.
 
 ## How this is built
 

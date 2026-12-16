@@ -261,7 +261,7 @@ const tests: SeededTest[] = seeds.map(
   }),
 );
 
-let uncovered: UncoveredModel[] = [
+const uncovered: UncoveredModel[] = [
   {
     model: "int_sessions",
     materialization: "ephemeral",
@@ -319,7 +319,7 @@ let uncovered: UncoveredModel[] = [
     suggested: ["unique date_currency", "not_null rate"],
   },
 ];
-let covered = 118;
+const covered = 118;
 
 /** The full seeded rows, used by the database seed (the API serves the two halves separately). */
 export const seededTests = tests;
@@ -385,16 +385,6 @@ export function testsAction(body: TestsAction) {
     case "rerun":
     case "run_all":
       return { ok: true, run: null };
-    case "add_suggested": {
-      const before = uncovered.length;
-      uncovered = uncovered.filter((u) => u.model !== body.model);
-      covered += before - uncovered.length;
-      break;
-    }
-    case "add_all_suggested":
-      covered += uncovered.length;
-      uncovered = [];
-      break;
   }
   return { ok: true, run: null };
 }
