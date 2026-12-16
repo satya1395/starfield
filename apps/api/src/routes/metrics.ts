@@ -22,6 +22,8 @@ import { defineRoute, newRouter } from "../lib/openapi";
 import { publicRunId } from "./mappers";
 
 type Vars = AppContext["var"];
+/** The tenant and project every query here is filtered by, explicitly, on top of RLS. */
+type Scope = { workspaceId: string; projectId: string };
 const guard = [requireUser, requireWorkspace, requireProject] as const;
 
 /**
@@ -31,7 +33,7 @@ const guard = [requireUser, requireWorkspace, requireProject] as const;
  */
 
 /** `models` rows, as the graph that health and lineage walk. */
-async function projectGraph(projectId: string): Promise<Map<string, GraphNode>> {
+async function projectGraph(scope: Scope): Promise<Map<string, GraphNode>> {
   const rows = await getDb()
     .select({
       uniqueId: schema.models.uniqueId,
@@ -40,7 +42,12 @@ async function projectGraph(projectId: string): Promise<Map<string, GraphNode>> 
       upstream: schema.models.upstream,
     })
     .from(schema.models)
-    .where(eq(schema.models.projectId, projectId));
+    .where(
+      and(
+        eq(schema.models.workspaceId, scope.workspaceId),
+        eq(schema.models.projectId, scope.projectId),
+      ),
+    );
   const graph = new Map<string, GraphNode>();
   for (const r of rows) {
     if (!r.uniqueId) continue;
@@ -76,7 +83,7 @@ const iso = (v: Date | string) => (v instanceof Date ? v : new Date(v)).toISOStr
  * success. A skipped test did not run, so it leaves the result before it in place, as on Tests.
  */
 async function environmentState(
-  projectId: string,
+  scope: Scope,
   environmentId: string,
   nodeNames: string[],
 ): Promise<{ states: Map<string, NodeState>; tests: TestState[] }> {
@@ -86,11 +93,19 @@ async function environmentState(
   const testRows = await db
     .select({ name: schema.tests.name, model: schema.tests.model })
     .from(schema.tests)
-    .where(and(eq(schema.tests.projectId, projectId), inArray(schema.tests.model, nodeNames)));
+    .where(
+      and(
+        eq(schema.tests.workspaceId, scope.workspaceId),
+        eq(schema.tests.projectId, scope.projectId),
+        inArray(schema.tests.model, nodeNames),
+      ),
+    );
   const testModel = new Map(testRows.map((t) => [t.name, t.model]));
   const rr = schema.runResults;
   const inEnvironment = and(
-    eq(schema.runs.projectId, projectId),
+    eq(rr.workspaceId, scope.workspaceId),
+    eq(schema.runs.workspaceId, scope.workspaceId),
+    eq(schema.runs.projectId, scope.projectId),
     eq(schema.runs.environmentId, environmentId),
   );
   const columns = {
@@ -104,7 +119,7 @@ async function environmentState(
   };
   const [latest, good] = await Promise.all([
     db
-      .selectDistinctOn([rr.name], columns)
+      .selectDistinctOn([rr.type, rr.name], columns)
       .from(rr)
       .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
       .where(
@@ -114,9 +129,9 @@ async function environmentState(
           not(and(eq(rr.type, "test"), eq(rr.status, "skipped")) ?? sql`false`),
         ),
       )
-      .orderBy(rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
+      .orderBy(rr.type, rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
     db
-      .selectDistinctOn([rr.name], columns)
+      .selectDistinctOn([rr.type, rr.name], columns)
       .from(rr)
       .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
       .where(
@@ -127,7 +142,7 @@ async function environmentState(
           eq(rr.status, "success"),
         ),
       )
-      .orderBy(rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
+      .orderBy(rr.type, rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
   ]);
   const ref = (r: { number: number; at: Date | string }): MetricRunRef => ({
     id: publicRunId(r.number),
@@ -163,7 +178,7 @@ async function environmentState(
 }
 
 /** The scoped environment (`?env=`, production's slug `prod` by default). */
-async function scopedEnvironment(projectId: string, slug: string) {
+async function scopedEnvironment(scope: Scope, slug: string) {
   const [row] = await getDb()
     .select({
       id: schema.environments.id,
@@ -171,7 +186,13 @@ async function scopedEnvironment(projectId: string, slug: string) {
       name: schema.environments.name,
     })
     .from(schema.environments)
-    .where(and(eq(schema.environments.projectId, projectId), eq(schema.environments.slug, slug)))
+    .where(
+      and(
+        eq(schema.environments.workspaceId, scope.workspaceId),
+        eq(schema.environments.projectId, scope.projectId),
+        eq(schema.environments.slug, slug),
+      ),
+    )
     .limit(1);
   if (!row) throw notFound("Environment not found");
   return row;
@@ -187,16 +208,23 @@ export const metricRoutes = newRouter<Vars>()
     }),
     async (c) => {
       const p = c.get("project");
-      const env = await scopedEnvironment(p.id, c.req.query("env") ?? "prod");
+      const scope = { workspaceId: p.workspaceId, projectId: p.id };
+      const env = await scopedEnvironment(scope, c.req.query("env") ?? "prod");
       const db = getDb();
       const [rows, graph, [lastRun]] = await Promise.all([
-        db.select().from(schema.metrics).where(eq(schema.metrics.projectId, p.id)),
-        projectGraph(p.id),
+        db
+          .select()
+          .from(schema.metrics)
+          .where(
+            and(eq(schema.metrics.workspaceId, p.workspaceId), eq(schema.metrics.projectId, p.id)),
+          ),
+        projectGraph(scope),
         db
           .select({ number: schema.runs.number })
           .from(schema.runs)
           .where(
             and(
+              eq(schema.runs.workspaceId, p.workspaceId),
               eq(schema.runs.projectId, p.id),
               eq(schema.runs.environmentId, env.id),
               inArray(schema.runs.status, ["succeeded", "warning", "failed"]),
@@ -206,7 +234,7 @@ export const metricRoutes = newRouter<Vars>()
           .limit(1),
       ]);
       const { states, tests } = await environmentState(
-        p.id,
+        scope,
         env.id,
         namesUpstream(
           rows.flatMap((m) => m.models),
@@ -247,21 +275,23 @@ export const metricRoutes = newRouter<Vars>()
     }),
     async (c) => {
       const p = c.get("project");
-      const env = await scopedEnvironment(p.id, c.req.query("env") ?? "prod");
+      const scope = { workspaceId: p.workspaceId, projectId: p.id };
+      const env = await scopedEnvironment(scope, c.req.query("env") ?? "prod");
       const [m] = await getDb()
         .select()
         .from(schema.metrics)
         .where(
           and(
+            eq(schema.metrics.workspaceId, p.workspaceId),
             eq(schema.metrics.projectId, p.id),
             eq(schema.metrics.name, c.req.param("metric") ?? ""),
           ),
         )
         .limit(1);
       if (!m) throw notFound("Metric not found");
-      const graph = await projectGraph(p.id);
+      const graph = await projectGraph(scope);
       const { states, tests } = await environmentState(
-        p.id,
+        scope,
         env.id,
         namesUpstream(m.models, graph),
       );

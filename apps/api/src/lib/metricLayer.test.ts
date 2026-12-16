@@ -177,6 +177,19 @@ describe("metricHealth", () => {
     });
   });
 
+  it("is never true up to a build newer than the metric's own table", () => {
+    // Run 1 builds everything; run 2 rebuilds only stg_payments; run 3 fails it. orders still
+    // holds run 1's data, so that is what the metric is true up to, not run 2.
+    const states = allOk(1);
+    states.set("stg_payments", {
+      latest: { status: "error", message: "Database Error", run: run(3) },
+      lastGood: run(2),
+    });
+    expect(health(states)).toEqual(
+      expect.objectContaining({ state: "old_data", trueUpTo: run(1) }),
+    );
+  });
+
   it("names the failed model when no test explains it", () => {
     const states = allOk(9);
     states.set("stg_payments", {

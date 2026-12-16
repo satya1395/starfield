@@ -216,12 +216,11 @@ export async function ingestMetrics(opts: {
     const gone = await db
       .delete(schema.metrics)
       .where(
-        names.length
-          ? and(
-              eq(schema.metrics.projectId, opts.projectId),
-              notInArray(schema.metrics.name, names),
-            )
-          : eq(schema.metrics.projectId, opts.projectId),
+        and(
+          eq(schema.metrics.workspaceId, opts.workspaceId),
+          eq(schema.metrics.projectId, opts.projectId),
+          names.length ? notInArray(schema.metrics.name, names) : undefined,
+        ),
       )
       .returning({ id: schema.metrics.id });
     removed = gone.length;
@@ -378,8 +377,10 @@ export function metricHealth(opts: {
     return status === "error" || status === "skipped";
   });
   if (stale.length) {
+    // The metric's own table is no newer than its own last good build, even when only a model
+    // upstream of it failed: a run may have rebuilt that model without rebuilding this one.
     const trueUpTo =
-      stale
+      [...stale, ...(own as GraphNode[])]
         .map((n) => states.get(n.name)?.lastGood)
         .filter((r): r is MetricRunRef => Boolean(r))
         .sort((a, b) => a.number - b.number)[0] ?? null;

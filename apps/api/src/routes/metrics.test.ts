@@ -303,6 +303,38 @@ describe("metrics", () => {
     expect(body.metrics[0]?.health.reason).toMatch(/has never built successfully in Staging\.$/);
   });
 
+  it("keeps a failed test that shares its name with a model rebuilt after it", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    // A singular test may be called after the model it checks. Run 3 fails it; run 4 rebuilds the
+    // model with `dbt run`, which runs no tests. The failure still stands.
+    const third = await heldRun(3);
+    expect(
+      (
+        await third(
+          "/results",
+          JSON.stringify({ step: 1, nodes: [result("test", "stg_payments", "fail", 3)] }),
+        )
+      ).status,
+    ).toBe(200);
+    await getSystemDb()
+      .update(schema.tests)
+      .set({ model: "stg_payments" })
+      .where(eq(schema.tests.name, "stg_payments"));
+    const fourth = await heldRun(4);
+    expect(
+      (
+        await fourth(
+          "/results",
+          JSON.stringify({ step: 1, nodes: [result("model", "stg_payments", "success")] }),
+        )
+      ).status,
+    ).toBe(200);
+    const body = (await (await call(`${base}/metrics/gross_sales`)).json()) as MetricDetail;
+    const step = body.lineage.find((s) => s.name === "stg_payments");
+    expect(step?.status).toBe("ok");
+    expect(step?.problems).toEqual([{ test: "stg_payments", status: "fail", rows: 3 }]);
+  });
+
   it("answers 404 for a metric or an environment that does not exist", async (ctx) => {
     if (!reachable) return ctx.skip();
     expect((await call(`${base}/metrics/nope`)).status).toBe(404);
