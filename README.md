@@ -169,8 +169,8 @@ Notes:
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Shipped |
 | 7 | Metric layer | See every metric in a project, what it is built on, and whether it can be trusted right now | Planned |
 | 8 | Connect any agent | Give Claude, ChatGPT, Cursor or your own agent the project's metrics through MCP, with a token, limits and a log of every question | Planned |
-| 9 | Grow the metric layer | When an agent asks for a metric nobody has defined, draft it as a tested pull request that a person merges | Planned |
-| 10 | Ask, for engineers | Research a question in the console with the same tools, its SQL and its sources shown | Planned |
+| 9 | Ask, for engineers | Research a question in the console with the same tools, and turn an answer worth keeping into a metric, checked to return the same number | Planned |
+| 10 | Grow the metric layer | When an agent asks for a metric nobody has defined, draft it as a tested pull request that a person merges | Planned |
 | 11 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 12 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
 | 13 | Files and S3 | Define metrics on CSV, Parquet and JSON files with DuckDB, without a warehouse | Planned |
@@ -209,7 +209,7 @@ DuckDB.
 Yes, that is the plan. Milestone 8 on the [roadmap](ROADMAP.md) adds an MCP server, so the
 assistant a team already uses (Claude, ChatGPT, Cursor or its own) can read the project's metrics,
 models and run results with a token the team controls. starfield does not call an LLM for it.
-The engineers' Ask in milestone 10 uses the LLM provider and key your company chooses.
+The engineers' Ask in milestone 9 uses the LLM provider and key your company chooses.
 
 starfield already holds the context an assistant needs to be right rather than plausible: each
 project's manifest and lineage, run history, logs, the exact model or test that failed and why,

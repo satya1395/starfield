@@ -39,8 +39,8 @@ credentials or runs.
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Shipped |
 | 7 | Metric layer | See every metric in a project, what it is built on, and whether it can be trusted right now | Planned |
 | 8 | Connect any agent | Give Claude, ChatGPT, Cursor or your own agent the project's metrics through MCP, with a token, limits and a log of every question | Planned |
-| 9 | Grow the metric layer | When an agent asks for a metric nobody has defined, draft it as a tested pull request that a person merges | Planned |
-| 10 | Ask, for engineers | Research a question in the console with the same tools, its SQL and its sources shown | Planned |
+| 9 | Ask, for engineers | Research a question in the console with the same tools, and turn an answer worth keeping into a metric, checked to return the same number | Planned |
+| 10 | Grow the metric layer | When an agent asks for a metric nobody has defined, draft it as a tested pull request that a person merges | Planned |
 | 11 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 12 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
 | 13 | Files and S3 | Define metrics on CSV, Parquet and JSON files with DuckDB, without a warehouse | Planned |
@@ -129,7 +129,7 @@ Throughout:
 - A person merges. An agent may open a pull request, but never merges one or writes to a
   production schema.
 - starfield does not call an LLM for an agent: the agent brings its own model. Only the console's
-  Ask (milestone 10) calls one, with the provider and key the company chooses.
+  Ask (milestone 9) calls one, with the provider and key the company chooses.
 
 ### 7. Metric layer
 
@@ -174,21 +174,7 @@ Throughout:
   Reading as each person's own warehouse login comes later, before agents reach people who should
   see less than that role does.
 
-### 9. Grow the metric layer
-
-- **"No such metric" is an answer, not a guess.** When an agent asks for a metric that does not
-  exist, starfield says so, names the closest metrics, and says where the data seems to live (for
-  example a column that has never been modelled).
-- **Asked for but not defined**: the Metrics page lists what agents asked for and could not get,
-  and how often.
-- **Draft it**: from that list, or when the agent's user says yes, starfield writes the model, the
-  metric and its tests in the project's style, builds them in a test copy of the environment, and
-  opens a pull request with the question that started it and the test results. The usual checks
-  run, and nothing changes for anyone until a person merges it.
-- Drafting is always a person's choice. Questions that keep coming back are suggested, never
-  drafted automatically, so reviewers are not flooded.
-
-### 10. Ask, for engineers
+### 9. Ask, for engineers
 
 - **A chat in the console** for project developers to research a question: it uses the same tools
   as the MCP server, shows the SQL it ran, what it read and the health of each metric and model it
@@ -196,10 +182,34 @@ Throughout:
 - **Metrics first**: it answers from defined metrics when one fits, then from models with `ref()`,
   then from raw sources, and labels which it did.
 - **It asks when a term is ambiguous**, instead of guessing which "revenue" was meant.
+- **Draft as metric**: when an answer is worth keeping, the engineer turns it into a metric.
+  starfield writes the model, the metric and its tests in the project's style, builds them in a
+  test copy of the environment, and **checks that the new metric returns the same number as the
+  answer it came from**. A mismatch stops the draft. Otherwise it opens a pull request with the
+  question, both numbers and the test results; the usual checks run, and a person merges.
+- **Investigate from a metric**: a metric that is *Old data* or *Broken* has an Investigate button
+  that opens Ask with the metric, its failed run and its lineage already in view.
 - **Read-only, with limits**, through the same role, row limit and timeout as agents.
 - **An accuracy suite**: questions with known answers against the example project, run on every
   change to the assistant.
-- It is a research tool, not a reporting tool: it does not save charts or build dashboards.
+- It is a research tool, not a reporting tool: it does not save charts or build dashboards. What
+  is worth keeping becomes a metric.
+
+### 10. Grow the metric layer
+
+Engineers grow the metric layer by hand with Ask (milestone 9). This milestone opens the same
+drafting to agents.
+
+- **"No such metric" is an answer, not a guess.** When an agent asks for a metric that does not
+  exist, starfield says so, names the closest metrics, and says where the data seems to live (for
+  example a column that has never been modelled).
+- **Asked for but not defined**: the Metrics page lists what agents asked for and could not get,
+  and how often.
+- **Draft it**: from that list, or when the agent's user says yes, starfield drafts the metric
+  through the same flow as Ask's Draft as metric: a test copy, its tests, and a pull request with
+  the question that started it. Nothing changes for anyone until a person merges it.
+- Drafting is always a person's choice. Questions that keep coming back are suggested, never
+  drafted automatically, so reviewers are not flooded.
 
 ### 11. Easier to try and adopt
 
