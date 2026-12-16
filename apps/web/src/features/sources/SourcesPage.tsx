@@ -34,6 +34,7 @@ import { useProjectNav } from "@/features/shell/useProjectNav";
 import { type TestModal, TestModals } from "@/features/tests/TestModals";
 import { projectQuery, sourceChecksQuery, sourcesQuery, useSourcesAction } from "@/lib/api/queries";
 import { useCanEdit } from "@/lib/role";
+import { useUrlFilter } from "@/lib/useUrlFilter";
 
 export type SourcesStatus = "all" | "fresh" | "stale" | "error" | "snoozed";
 
@@ -53,13 +54,15 @@ export function SourcesPage({
   project,
   env,
   status,
-  onStatus,
+  q: urlQ,
+  onSearch,
 }: {
   workspace: string;
   project: string;
   env: string;
   status: SourcesStatus;
-  onStatus: (s: SourcesStatus) => void;
+  q: string;
+  onSearch: (patch: { status?: SourcesStatus; q?: string }) => void;
 }) {
   const { data } = useSuspenseQuery(sourcesQuery(workspace, project, env));
   const { data: detail } = useSuspenseQuery(projectQuery(workspace, project));
@@ -70,7 +73,7 @@ export function SourcesPage({
   const canEdit = useCanEdit(workspace, project);
   const openLineage = useOpenLineage(workspace, project);
   const openModel = useOpenModel(workspace, project);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useUrlFilter(urlQ, (next) => onSearch({ q: next }));
   const [loader, setLoader] = useState("all");
   const [open, setOpen] = useState<string | null>(null);
   const [thresholds, setThresholds] = useState<{
@@ -159,14 +162,14 @@ export function SourcesPage({
           value={data.sources.filter((s) => s.state === "fresh").length}
           suffix={`/ ${data.sources.length}`}
           sub="within their thresholds now"
-          onClick={() => onStatus("fresh")}
+          onClick={() => onSearch({ status: "fresh" })}
         />
         <StatTile
           label="Stale or erroring"
           value={stale.length}
           sub={stale[0] ? `${stale[0].name} · blocks ${stale[0].usedBy} models` : "Nothing stale"}
           tone={stale.length ? "warn" : "default"}
-          onClick={() => onStatus("stale")}
+          onClick={() => onSearch({ status: "stale" })}
         />
         <StatTile
           label="Median lag"
@@ -201,7 +204,7 @@ export function SourcesPage({
           <SegmentedControl
             aria-label="Freshness"
             value={status}
-            onValueChange={(v) => onStatus(v as SourcesStatus)}
+            onValueChange={(v) => onSearch({ status: v as SourcesStatus })}
             options={[
               { value: "all", label: "All", count: count("all") },
               { value: "fresh", label: "Fresh", count: count("fresh"), countTone: "ok" },
@@ -341,6 +344,8 @@ export function SourcesPage({
         )}
       </Card>
       <ThresholdsDialog
+        // The typed values belong to one source: a new one starts with empty fields.
+        key={thresholds?.name ?? ""}
         source={thresholds}
         onClose={() => setThresholds(null)}
         onSave={(warnAfter, errorAfter) => {

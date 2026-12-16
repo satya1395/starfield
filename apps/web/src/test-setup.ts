@@ -20,6 +20,15 @@ if (!("ResizeObserver" in globalThis)) {
   Object.assign(globalThis, { ResizeObserver: RO });
 }
 Element.prototype.scrollIntoView ??= () => {};
+// The theme asks for the system's colour scheme; jsdom has none to give, so it is always light.
+window.matchMedia ??= (media: string) =>
+  Object.assign(new EventTarget(), {
+    media,
+    matches: false,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+  });
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};

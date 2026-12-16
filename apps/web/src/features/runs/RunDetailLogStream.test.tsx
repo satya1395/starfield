@@ -8,8 +8,10 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
 import { RunDetailPage } from "./RunDetailPage";
@@ -127,13 +129,19 @@ function mockRun(detail: RunDetail, answer: () => StepLogs) {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function renderRun() {
+function renderRun(initialRun = RUN) {
+  let showRun: (runId: string) => void = () => {};
+  function Page() {
+    const [runId, setRunId] = useState(initialRun);
+    showRun = setRunId;
+    return <RunDetailPage workspace="acme-data" project="acme-analytics" runId={runId} />;
+  }
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRootRoute();
   const route = createRoute({
     getParentRoute: () => root,
     path: "/w/$workspace/p/$project/runs/$runId",
-    component: () => <RunDetailPage workspace="acme-data" project="acme-analytics" runId={RUN} />,
+    component: Page,
   });
   const router = createRouter({
     routeTree: root.addChildren([route]),
@@ -141,11 +149,12 @@ function renderRun() {
       initialEntries: [`/w/acme-data/p/acme-analytics/runs/${RUN}`],
     }),
   });
-  return render(
+  render(
     <QueryClientProvider client={qc}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return { showRun: (runId: string) => act(() => showRun(runId)) };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -191,4 +200,55 @@ describe("Run detail's live log", () => {
     ).toBeInTheDocument();
     expect(polled.length).toBeGreaterThan(before);
   }, 20_000);
+});
+
+describe("Run detail when the run changes", () => {
+  it("shows none of the previous run's lines", async () => {
+    const source = installEventSource();
+    mockRun(runningDetail(), () => logsOf([]));
+    const { showRun } = renderRun();
+    await vi.waitFor(() => expect(source.opened.length).toBeGreaterThan(0), { timeout: 5_000 });
+    source.opened.at(-1)?.emit("log", logsOf(["a line of the first run"]));
+    expect(await screen.findByText("a line of the first run")).toBeInTheDocument();
+
+    showRun("run_4899");
+    await vi.waitFor(() => expect(source.opened.at(-1)?.url).toContain("/runs/run_4899/"));
+    expect(source.opened.at(-1)?.url).toContain("after=0");
+    expect(screen.queryByText("a line of the first run")).not.toBeInTheDocument();
+  });
+
+  it("reads an open tab again once the run finishes", async () => {
+    const source = installEventSource();
+    const live = runningDetail();
+    mockRun(live, () => logsOf([]));
+    let finished = false;
+    const tab = fx.runModels(RUN);
+    const row = tab?.rows[0];
+    if (!tab || !row) throw new Error("the fixture run has no models");
+    server.use(
+      http.get("/api/workspaces/:workspace/projects/:project/runs/:runId", () =>
+        HttpResponse.json(finished ? { ...live, run: { ...live.run, status: "succeeded" } } : live),
+      ),
+      http.get("/api/workspaces/:workspace/projects/:project/runs/:runId/models", () =>
+        HttpResponse.json({
+          ...tab,
+          rows: finished
+            ? [
+                { ...row, name: "first_model" },
+                { ...row, name: "last_model" },
+              ]
+            : [{ ...row, name: "first_model" }],
+        }),
+      ),
+    );
+    renderRun();
+    await vi.waitFor(() => expect(source.opened.length).toBeGreaterThan(0), { timeout: 5_000 });
+    await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: /Models/ }));
+    expect(await screen.findByText("first_model")).toBeInTheDocument();
+    expect(screen.queryByText("last_model")).not.toBeInTheDocument();
+
+    finished = true;
+    act(() => source.opened.at(-1)?.emit("done", {}));
+    await waitFor(() => expect(screen.getByText("last_model")).toBeInTheDocument());
+  });
 });

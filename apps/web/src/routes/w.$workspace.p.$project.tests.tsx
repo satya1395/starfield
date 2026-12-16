@@ -8,6 +8,7 @@ const search = projectSearch.extend({
   tab: z.enum(["tests", "coverage"]).optional(),
   status: z.enum(["all", "failed", "fail", "warn", "pass", "muted"]).optional(),
   flaky: z.boolean().optional(),
+  q: z.string().optional(),
 });
 
 export const Route = createFileRoute("/w/$workspace/p/$project/tests")({
@@ -28,6 +29,7 @@ export const Route = createFileRoute("/w/$workspace/p/$project/tests")({
         tab={s.tab ?? "tests"}
         status={status}
         flaky={s.flaky ?? false}
+        q={s.q ?? ""}
         onSearch={(patch) =>
           navigate({
             search: (prev) => ({
@@ -36,6 +38,7 @@ export const Route = createFileRoute("/w/$workspace/p/$project/tests")({
               status:
                 (patch.status ?? prev.status) === "all" ? undefined : (patch.status ?? prev.status),
               flaky: (patch.flaky ?? prev.flaky) ? true : undefined,
+              q: (patch.q ?? prev.q) || undefined,
             }),
             replace: true,
           })

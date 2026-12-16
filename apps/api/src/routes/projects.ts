@@ -1,5 +1,4 @@
 import { asDbtLine, dbtVersionOf, ProjectDetail, SearchIndex } from "@starfield/contracts";
-import { searchIndex as fixtureIndex } from "@starfield/fixtures";
 import { desc, eq, inArray, max } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { type AppContext, requireProject, requireUser, requireWorkspace } from "../lib/context";
@@ -109,7 +108,16 @@ export const projectRoutes = newRouter<Vars>()
         .from(schema.models)
         .where(eq(schema.models.projectId, p.id))
         .orderBy(schema.models.name);
-      // TODO(step 5b): tests and sources come from the fixtures until they are modeled.
+      const tests = await db
+        .select({ name: schema.tests.name, model: schema.tests.model })
+        .from(schema.tests)
+        .where(eq(schema.tests.projectId, p.id))
+        .orderBy(schema.tests.name);
+      const sources = await db
+        .select({ name: schema.sources.name, loader: schema.sources.loader })
+        .from(schema.sources)
+        .where(eq(schema.sources.projectId, p.id))
+        .orderBy(schema.sources.name);
       return c.json(
         SearchIndex.parse({
           jobs: jobs.map((j) => ({
@@ -122,8 +130,8 @@ export const projectRoutes = newRouter<Vars>()
             label: `#${r.number} · ${r.jobName}`,
             meta: `${r.status} · ${ago(r.startedAt ?? r.createdAt)}`,
           })),
-          tests: fixtureIndex.tests,
-          sources: fixtureIndex.sources,
+          tests: tests.map((t) => ({ id: t.name, name: t.name, model: t.model })),
+          sources: sources.map((s) => ({ id: s.name, name: s.name, loader: s.loader })),
           // Real nodes from the ingested manifest; the id is the node name the screens route by.
           models: models.map((m) => ({ id: m.name, name: m.name, path: m.path })),
         }),

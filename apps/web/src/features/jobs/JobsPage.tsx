@@ -163,7 +163,7 @@ export function JobsPage({
               : "No runs in the last 30 days"
           }
           tone={data.stats.failed30d ? "warn" : "default"}
-          onClick={() => go("runs?status=failed")}
+          onClick={() => go("runs", { search: { status: "failed" } })}
         />
         <StatTile
           label="Scheduled compute"

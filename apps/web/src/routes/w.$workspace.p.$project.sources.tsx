@@ -6,6 +6,7 @@ import { DEFAULT_ENV, projectSearch } from "@/lib/search";
 
 const search = projectSearch.extend({
   status: z.enum(["all", "fresh", "stale", "error", "snoozed"]).optional(),
+  q: z.string().optional(),
 });
 
 export const Route = createFileRoute("/w/$workspace/p/$project/sources")({
@@ -23,9 +24,15 @@ export const Route = createFileRoute("/w/$workspace/p/$project/sources")({
         project={project}
         env={s.env ?? DEFAULT_ENV}
         status={s.status ?? "all"}
-        onStatus={(status) =>
+        q={s.q ?? ""}
+        onSearch={(patch) =>
           navigate({
-            search: (prev) => ({ env: prev.env, status: status === "all" ? undefined : status }),
+            search: (prev) => ({
+              env: prev.env,
+              status:
+                (patch.status ?? prev.status) === "all" ? undefined : (patch.status ?? prev.status),
+              q: (patch.q ?? prev.q) || undefined,
+            }),
             replace: true,
           })
         }

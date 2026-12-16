@@ -515,8 +515,14 @@ export const handlers = [
   http.get("/api/workspaces/:workspace/projects/:project/settings/tokens", () =>
     HttpResponse.json(fx.projectSettingsTokensTab()),
   ),
-  http.post("/api/workspaces/:workspace/projects/:project/settings/actions", async ({ request }) =>
-    HttpResponse.json(fx.projectSettingsAction(ProjectSettingsAction.parse(await request.json()))),
+  http.post(
+    "/api/workspaces/:workspace/projects/:project/settings/actions",
+    async ({ params, request }) => {
+      const body = ProjectSettingsAction.parse(await request.json());
+      if (body.action === "delete")
+        fx.workspaceProjectsAction({ action: "delete", ids: [String(params.project)] });
+      return HttpResponse.json(fx.projectSettingsAction(body));
+    },
   ),
 
   http.get("/api/workspaces/:workspace/notifications", () => HttpResponse.json(fx.notifications)),

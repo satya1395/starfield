@@ -33,6 +33,7 @@ import { useOpenLineage } from "@/features/lineage/nav";
 import { useProjectNav } from "@/features/shell/useProjectNav";
 import { projectQuery, testDetailQuery, testsQuery, useTestsAction } from "@/lib/api/queries";
 import { useCanEdit } from "@/lib/role";
+import { useUrlFilter } from "@/lib/useUrlFilter";
 import { type TestModal, TestModals } from "./TestModals";
 
 export type TestsStatus = "all" | "fail" | "warn" | "pass" | "muted";
@@ -48,6 +49,7 @@ export function TestsPage({
   tab,
   status,
   flaky,
+  q: urlQ,
   onSearch,
 }: {
   workspace: string;
@@ -56,7 +58,8 @@ export function TestsPage({
   tab: TestsTab;
   status: TestsStatus;
   flaky: boolean;
-  onSearch: (patch: { tab?: TestsTab; status?: TestsStatus; flaky?: boolean }) => void;
+  q: string;
+  onSearch: (patch: { tab?: TestsTab; status?: TestsStatus; flaky?: boolean; q?: string }) => void;
 }) {
   const { data } = useSuspenseQuery(testsQuery(workspace, project, env));
   const { data: detail } = useSuspenseQuery(projectQuery(workspace, project));
@@ -65,7 +68,7 @@ export function TestsPage({
   // Mute and re-run need requireProjectRole "developer" on the API
   // (quality.ts /tests/actions); a viewer only reads.
   const canEdit = useCanEdit(workspace, project);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useUrlFilter(urlQ, (next) => onSearch({ q: next }));
   const [type, setType] = useState<TestType | "all">("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({
     key: "result",

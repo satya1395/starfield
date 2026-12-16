@@ -64,7 +64,7 @@ export function ProjectSwitcher({
           </span>
         </DropdownMenuLabel>
         {projects.map((p) => (
-          <DropdownMenuItem key={p.id} onSelect={() => go("", { project: p.slug, env: undefined })}>
+          <DropdownMenuItem key={p.id} onSelect={() => go("", { project: p.slug })}>
             <span className="flex items-center gap-2">
               <StatusDot status={healthStatus[p.health]} />
               <span className="flex min-w-0 flex-1 flex-col">

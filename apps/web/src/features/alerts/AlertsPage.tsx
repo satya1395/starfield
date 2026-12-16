@@ -492,7 +492,7 @@ function RuleDrawer({
           severity: prefill.severity ?? "any",
           jobs: prefill.jobs ? prefill.jobs.split(",").filter(Boolean) : [],
           selector: prefill.selector ?? "",
-          channelIds: ["ch_slack_data"],
+          channelIds: [],
           throttle: "once per issue",
           threshold: "10m",
           enabled: true,

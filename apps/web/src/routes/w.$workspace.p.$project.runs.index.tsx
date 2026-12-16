@@ -7,7 +7,7 @@ import { DEFAULT_ENV, projectSearch } from "@/lib/search";
 const search = projectSearch.extend({
   status: z.enum(["all", "failed", "running", "succeeded", "warning", "cancelled"]).optional(),
   job: z.string().optional(),
-  trigger: z.enum(["all", "scheduled", "manual", "ci"]).optional(),
+  trigger: z.enum(["all", "scheduled", "manual", "ci", "merge"]).optional(),
   range: z.enum(["24h", "7d", "30d", "90d"]).optional(),
   q: z.string().optional(),
   page: z.number().int().min(1).optional(),

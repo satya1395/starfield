@@ -108,7 +108,7 @@ export function WorkspaceProjectsPage({
     navigate({ to: "/w/$workspace/p/$project", params: { workspace, project: p.slug } });
   const edit = (p: WorkspaceProject) =>
     navigate({ to: "/w/$workspace/p/$project/settings", params: { workspace, project: p.slug } });
-  const gov = governance && data.projects.some((p) => p.id === governance) ? governance : null;
+  const gov = data.projects.find((p) => p.id === governance) ?? null;
   // Owner teams that actually own a project here; the 120-row workspace team list stays unloaded.
   const ownerItems = useMemo<PickerItem[]>(() => {
     const counts = new Map<string, number>();
@@ -372,9 +372,9 @@ export function WorkspaceProjectsPage({
       <Drawer open={gov !== null} onOpenChange={(o) => !o && onGovernance(null)}>
         {gov ? (
           <GovernanceDrawer
-            key={gov}
+            key={gov.id}
             workspace={workspace}
-            slug={gov}
+            slug={gov.slug}
             onClose={() => onGovernance(null)}
           />
         ) : null}

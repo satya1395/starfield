@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@starfield/ui";
+import type { ProjectNav } from "@/features/shell/useProjectNav";
 
 /** Failing tests as a table (board): test · model · failing rows · since, with Lineage and Query. */
 export function FailingTests({
@@ -21,7 +22,7 @@ export function FailingTests({
 }: {
   tests: HomeSummary["failingTests"];
   since: HomeSummary["failingSince"];
-  go: (to: string) => void;
+  go: ProjectNav;
   onRerunFailed?: () => void;
 }) {
   return (
@@ -83,7 +84,7 @@ export function FailingTests({
                 <TableCell muted>{since?.when ?? since?.label ?? "—"}</TableCell>
                 <TableCell className="text-right">
                   <span className="inline-flex gap-1.5">
-                    <Button size="sm" onClick={() => go(`lineage?focus=${t.model}`)}>
+                    <Button size="sm" onClick={() => go("lineage", { search: { model: t.model } })}>
                       Lineage
                     </Button>
                     <Button size="sm" onClick={() => go("tests")}>
@@ -108,13 +109,13 @@ export function Scheduled({
 }: {
   jobs: HomeSummary["scheduled"];
   ci: HomeSummary["ci"];
-  go: (to: string) => void;
+  go: ProjectNav;
 }) {
   return (
     <Card
       title="Scheduled"
       actions={
-        <Button variant="link" size="sm" onClick={() => go("jobs?mode=new")}>
+        <Button variant="link" size="sm" onClick={() => go("jobs", { search: { mode: "new" } })}>
           + New job
         </Button>
       }

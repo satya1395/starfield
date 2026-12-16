@@ -14,14 +14,13 @@ import {
 } from "@starfield/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { TokensNotAcceptedYet } from "@/features/shared/TokensNotAcceptedYet";
 import { useWorkspaceSettingsAction, workspaceSettingsQuery } from "@/lib/api/queries";
 import { dbtLineHint, dbtLineLabel } from "@/lib/dbt";
 
 export function WorkspaceSettingsPage({ workspace }: { workspace: string }) {
   const { data } = useSuspenseQuery(workspaceSettingsQuery(workspace));
   const act = useWorkspaceSettingsAction(workspace);
-  const [confirm, setConfirm] = useState(false);
-  const [typed, setTyped] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [tokenName, setTokenName] = useState("");
@@ -112,49 +111,6 @@ export function WorkspaceSettingsPage({ workspace }: { workspace: string }) {
               </Field>
             </div>
           </Card>
-          <Card
-            title={<span className="text-err-fg">Danger zone</span>}
-            className="border-err-border"
-          >
-            <div className="flex flex-col gap-3 px-4 py-4">
-              <div className="flex items-center gap-4">
-                <span className="flex flex-1 flex-col">
-                  <span className="font-medium">Delete workspace</span>
-                  <span className="text-sm text-fg-muted">
-                    Deletes all {data.projectsCount} projects, run history and connections.
-                    Warehouses and repositories are untouched.
-                  </span>
-                </span>
-                {!confirm ? (
-                  <Button variant="danger" onClick={() => setConfirm(true)}>
-                    Delete workspace…
-                  </Button>
-                ) : null}
-              </div>
-              {confirm ? (
-                <div className="flex flex-wrap items-center gap-2 rounded-md border border-err-border bg-err-subtle px-3 py-2 text-sm">
-                  <span>
-                    Type <span className="font-mono">{data.general.slug}</span>
-                  </span>
-                  <Input
-                    mono
-                    value={typed}
-                    onChange={(e) => setTyped(e.target.value)}
-                    className="w-[200px]"
-                    aria-label="Confirm workspace slug"
-                  />
-                  <Button
-                    variant="danger"
-                    disabled={typed !== data.general.slug}
-                    onClick={() => toast("This is a prototype: the workspace was not deleted")}
-                  >
-                    Delete permanently
-                  </Button>
-                  <Button onClick={() => setConfirm(false)}>Cancel</Button>
-                </div>
-              ) : null}
-            </div>
-          </Card>
         </div>
         <div className="flex flex-col gap-4">
           <Card title="Single sign-on">
@@ -223,7 +179,6 @@ export function WorkspaceSettingsPage({ workspace }: { workspace: string }) {
           </Card>
           <Card
             title="Workspace API tokens"
-            meta={<span className="text-xs">can target any project</span>}
             actions={
               <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
                 Create token
@@ -276,6 +231,7 @@ export function WorkspaceSettingsPage({ workspace }: { workspace: string }) {
                 </li>
               ))}
             </ul>
+            <TokensNotAcceptedYet />
             <Dialog open={creating} onOpenChange={setCreating}>
               <DialogContent
                 title="Create workspace token"

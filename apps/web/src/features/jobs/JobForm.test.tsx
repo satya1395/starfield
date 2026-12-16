@@ -105,6 +105,8 @@ describe("JobForm", () => {
     await user.click(screen.getByRole("button", { name: "Upgrade" }));
     await user.click(screen.getByRole("button", { name: "Create job" }));
     await waitFor(() => expect(saved?.dbtVersion).toBe("1.11"));
+    // Nobody is notified until a channel of this workspace is picked.
+    expect(saved?.notifyChannelIds).toEqual([]);
   });
 
   it("disables the row and clears the override when the trigger switches to Pull request", async () => {

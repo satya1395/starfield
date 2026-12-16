@@ -12,26 +12,13 @@ const verbs = [
   "clean",
   "parse",
 ];
-const selectorSizes: Record<string, number> = {
-  "+orders": 23,
-  "orders+": 7,
-  "tag:nightly": 41,
-  "tag:finance": 18,
-  "state:modified+": 9,
-  marts: 36,
-  "+fct_orders": 12,
-};
 
 export interface CommandHint {
   tone: "err" | "warn" | "neutral";
   text: string;
 }
 
-export function selectorSize(sel: string): number {
-  return selectorSizes[sel] ?? 142;
-}
-
-/** Same rules as the canvas: dbt verb, ordering, selector size, full refresh. */
+/** What is wrong or surprising about one command: the dbt verb, its place in the job, full refresh. */
 export function commandHint(cmd: string, index: number, all: string[]): CommandHint | null {
   const c = cmd.trim();
   if (!c) return null;
@@ -42,12 +29,42 @@ export function commandHint(cmd: string, index: number, all: string[]): CommandH
   if (verb === "test" && !all.slice(0, index).some((p) => /^dbt\s+(run|build)\b/.test(p.trim()))) {
     return { tone: "warn", text: "Runs before any models are built in this job" };
   }
-  const sel = /(?:--select|-s)\s+(\S+)/.exec(c);
-  if (sel?.[1])
-    return { tone: "neutral", text: `${sel[1]} resolves to ~${selectorSize(sel[1])} models` };
   if (c.includes("--full-refresh"))
     return { tone: "neutral", text: "Rebuilds incremental models from scratch" };
   return null;
+}
+
+const firstBuild = (commands: string[]) =>
+  commands.findIndex((c) => /^dbt\s+(run|build)\b/.test(c.trim()));
+
+/** Splits on spaces and keeps a quoted argument, quotes included, in one piece. */
+const words = (s: string): string[] => s.match(/(?:"[^"]*"|'[^']*'|\S)+/g) ?? [];
+const isFlag = (word: string) => word.startsWith("-");
+
+/**
+ * Takes the quick-override flags out of one command. Like dbt, `--select` and `--exclude` own every
+ * word up to the next flag: `--select +orders tag:nightly --threads 4` selects two things.
+ */
+function splitCommand(command: string) {
+  const rest: string[] = [];
+  const select: string[] = [];
+  const exclude: string[] = [];
+  let fullRefresh = false;
+  let into = rest;
+  for (const word of words(command)) {
+    if (!isFlag(word)) {
+      into.push(word);
+      continue;
+    }
+    into = rest;
+    const [, flag = word, value] = /^(--[a-z-]+)=(.*)$/.exec(word) ?? [];
+    if (flag === "--full-refresh" || flag === "-f") fullRefresh = true;
+    else if (["--select", "-s", "--models", "-m"].includes(flag)) into = select;
+    else if (flag === "--exclude") into = exclude;
+    else rest.push(word);
+    if (value && into !== rest) into.push(value);
+  }
+  return { rest, select, exclude, fullRefresh };
 }
 
 /** Rewrites the first run/build step with the quick-override selectors. */
@@ -57,24 +74,18 @@ export function applyQuickOverrides(
   exclude: string,
   fullRefresh: boolean,
 ): string[] {
-  const i = commands.findIndex((c) => /^dbt\s+(run|build)\b/.test(c.trim()));
+  const i = firstBuild(commands);
   if (i < 0) return commands;
-  let base = (commands[i] ?? "")
-    .replace(/\s+(--select|-s)\s+\S+/g, "")
-    .replace(/\s+--exclude\s+\S+/g, "")
-    .replace(/\s+--full-refresh/g, "")
-    .trim();
-  if (select.trim()) base += ` --select ${select.trim()}`;
-  if (exclude.trim()) base += ` --exclude ${exclude.trim()}`;
-  if (fullRefresh) base += " --full-refresh";
-  return commands.map((c, j) => (j === i ? base : c));
+  const out = splitCommand(commands[i] ?? "").rest;
+  // No selector starts with a dash; one typed here would become a flag of its own.
+  const values = (typed: string) => words(typed).filter((w) => !isFlag(w));
+  if (values(select).length) out.push("--select", ...values(select));
+  if (values(exclude).length) out.push("--exclude", ...values(exclude));
+  if (fullRefresh) out.push("--full-refresh");
+  return commands.map((c, j) => (j === i ? out.join(" ") : c));
 }
 
 export function parseQuickOverrides(commands: string[]) {
-  const first = commands.find((c) => /^dbt\s+(run|build)\b/.test(c.trim())) ?? "";
-  return {
-    select: /(?:--select|-s)\s+(\S+)/.exec(first)?.[1] ?? "",
-    exclude: /--exclude\s+(\S+)/.exec(first)?.[1] ?? "",
-    fullRefresh: first.includes("--full-refresh"),
-  };
+  const { select, exclude, fullRefresh } = splitCommand(commands[firstBuild(commands)] ?? "");
+  return { select: select.join(" "), exclude: exclude.join(" "), fullRefresh };
 }

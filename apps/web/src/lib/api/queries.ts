@@ -103,7 +103,13 @@ import {
   type WorkspaceSettingsAction,
   WorkspaceSettingsPage,
 } from "@starfield/contracts";
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { resetAnalytics, track } from "@/lib/analytics";
@@ -312,6 +318,14 @@ export function useRunStatus(workspace: string, project: string, runId: string, 
     qc.invalidateQueries({ queryKey: ["run-logs", workspace, project, runId] });
     qc.invalidateQueries({ queryKey: ["runs", workspace, project] });
   }, [live, terminal, qc, workspace, project, runId]);
+  // Models, tests, sources and artifacts read while the run moved are partial, and a finished run's
+  // tabs are never refetched. This runs when the run stops being live, whichever request noticed.
+  useEffect(() => {
+    if (!live) return;
+    return () => {
+      qc.invalidateQueries({ queryKey: ["run-tab", workspace, project, runId] });
+    };
+  }, [live, qc, workspace, project, runId]);
   return data ?? null;
 }
 
@@ -945,6 +959,16 @@ export function useProjectSettingsAction(workspace: string, project: string) {
         case "resume":
           qc.invalidateQueries({ queryKey: base, exact: true });
           break;
+        case "delete":
+          // Dropped from the cached lists at once: the switcher and the workspace index would
+          // otherwise send somebody back to a project that no longer exists.
+          qc.setQueryData<WorkspaceOverview>(["workspace", workspace], (held) =>
+            held
+              ? { ...held, projects: held.projects.filter((p) => p.slug !== project) }
+              : undefined,
+          );
+          qc.invalidateQueries({ queryKey: ["ws-projects", workspace] });
+          break;
         default:
           break;
       }
@@ -1108,6 +1132,12 @@ export const connectionTestQuery = (workspace: string, id: string) =>
     queryFn: () => api(`${ws(workspace)}/connections/${id}/test`, ConnectionTest.nullable()),
   });
 
+/** The three lists of connections: the overview, the paged table and the pickers. */
+function refreshConnections(qc: QueryClient, workspace: string) {
+  for (const list of ["connections", "connections-page", "connection-picks"])
+    qc.invalidateQueries({ queryKey: [list, workspace] });
+}
+
 export function useUpdateConnection(workspace: string, id: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -1118,7 +1148,7 @@ export function useUpdateConnection(workspace: string, id: string) {
       }),
     onSuccess: (detail) => {
       qc.setQueryData(["connection", workspace, id], detail);
-      qc.invalidateQueries({ queryKey: ["connections", workspace] });
+      refreshConnections(qc, workspace);
     },
   });
 }
@@ -1130,7 +1160,7 @@ export function useTestConnection(workspace: string, id: string) {
       api(`${ws(workspace)}/connections/${id}/test`, ConnectionTest, { method: "POST" }),
     onSuccess: (test) => {
       qc.setQueryData(["connection-test", workspace, id], test);
-      qc.invalidateQueries({ queryKey: ["connections", workspace] });
+      refreshConnections(qc, workspace);
     },
   });
 }
@@ -1143,7 +1173,7 @@ export function useQueueConnectionTest(workspace: string) {
       api(`${ws(workspace)}/connections/${id}/test`, ConnectionTest, { method: "POST" }),
     onSuccess: (test, id) => {
       qc.setQueryData(["connection-test", workspace, id], test);
-      qc.invalidateQueries({ queryKey: ["connections", workspace] });
+      refreshConnections(qc, workspace);
     },
   });
 }
@@ -1158,7 +1188,7 @@ export function useCreateConnection(workspace: string) {
       }),
     onSuccess: (detail) => {
       qc.setQueryData(["connection", workspace, detail.id], detail);
-      qc.invalidateQueries({ queryKey: ["connections", workspace] });
+      refreshConnections(qc, workspace);
     },
   });
 }
@@ -1171,7 +1201,7 @@ export function useConnectionsAction(workspace: string) {
         method: "POST",
         body: JSON.stringify(body),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["connections", workspace] }),
+    onSuccess: () => refreshConnections(qc, workspace),
   });
 }
 

@@ -21,7 +21,7 @@ import {
 } from "@starfield/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { ChevronDown, Download } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Avatar } from "@/features/shared/Avatar";
 import { FilterMenu } from "@/features/shared/FilterMenu";
 import { useProjectNav } from "@/features/shell/useProjectNav";
@@ -29,6 +29,7 @@ import { track } from "@/lib/analytics";
 import { runsQuery, useActiveRuns, useRunAction, useTriggerRun } from "@/lib/api/queries";
 import { useCanEdit } from "@/lib/role";
 import { runLabel, runStatus } from "@/lib/status";
+import { useUrlFilter } from "@/lib/useUrlFilter";
 import { RunNowMenu } from "./RunNowMenu";
 import { RunsPerDay } from "./RunsPerDay";
 
@@ -58,13 +59,7 @@ export function RunsPage({
   const mainJob = data.mainJob;
 
   // Debounced search box → URL.
-  const [q, setQ] = useState(filters.q);
-  useEffect(() => setQ(filters.q), [filters.q]);
-  useEffect(() => {
-    if (q === filters.q) return;
-    const t = setTimeout(() => onFilters({ q, page: 1 }), 250);
-    return () => clearTimeout(t);
-  }, [q, filters.q, onFilters]);
+  const [q, setQ] = useUrlFilter(filters.q, (next) => onFilters({ q: next, page: 1 }));
 
   const set = (patch: Partial<RunsFilters>) => onFilters({ ...patch, page: 1 });
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));

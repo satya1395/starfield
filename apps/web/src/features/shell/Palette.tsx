@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { useOpenLineage } from "@/features/lineage/nav";
 import { searchIndexQuery } from "@/lib/api/queries";
 import { projectNav } from "./nav";
+import type { ProjectNav } from "./useProjectNav";
 
 export function Palette({
   open,
@@ -23,7 +24,7 @@ export function Palette({
   env: string;
   environments: EnvironmentSummary[];
   projects: ProjectSummary[];
-  go: (path: string, opts?: { env?: string; project?: string }) => void;
+  go: ProjectNav;
 }) {
   const { data: index } = useQuery({ ...searchIndexQuery(workspace, project), enabled: open });
   const openLineage = useOpenLineage(workspace, project);
@@ -55,7 +56,7 @@ export function Palette({
         meta: `${p.ownerTeam} · ${p.health}`,
         group: "Projects",
         keywords: ["switch", "project"],
-        onSelect: () => go("", { project: p.slug, env: undefined }),
+        onSelect: () => go("", { project: p.slug }),
       });
     }
     if (index) {
@@ -81,7 +82,7 @@ export function Palette({
           label: t.name,
           meta: t.model,
           group: "Tests",
-          onSelect: () => go(`tests/${t.id}`),
+          onSelect: () => go("tests", { search: { q: t.name } }),
         });
       for (const s of index.sources)
         out.push({
@@ -89,7 +90,7 @@ export function Palette({
           label: s.name,
           meta: s.loader,
           group: "Sources",
-          onSelect: () => go(`sources/${s.id}`),
+          onSelect: () => go("sources", { search: { q: s.name } }),
         });
       for (const m of index.models)
         out.push({

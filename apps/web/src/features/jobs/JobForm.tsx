@@ -57,7 +57,7 @@ function toInput(job: JobDetail | null, env: string): JobInput {
         dbtVersion: null,
         cron: "0 6 * * *",
         environmentSlug: env,
-        notifyChannelIds: ["ch_slack_data"],
+        notifyChannelIds: [],
         generateDocs: false,
         defer: false,
         threads: 8,

@@ -23,6 +23,7 @@ preferences. Map: [docs/code-map/web-app.md](../../docs/code-map/web-app.md). Ki
 - Screen state lives in the URL. New params go in the route's zod search schema; feature pages
   take values and `onX` callbacks as props and do not call `useSearch`/`useParams`. Project screens
   extend `projectSearch` and navigate through `useProjectNav` so the environment scope carries over.
+  A link's search fields go in `go(path, { search })`: a `?` inside the path is escaped and lost.
 - A new workspace section needs an entry in `workspaceNav` and a `case` in
   `src/routes/w.$workspace._ws.$section.tsx`; a missing case silently renders the settings page.
 - Poll only small status endpoints and only while something is in flight (`useActiveRuns`,

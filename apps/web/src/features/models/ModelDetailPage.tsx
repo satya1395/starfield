@@ -386,7 +386,7 @@ function ColumnsTab({
               key={s}
               type="button"
               className="rounded-[6px] border border-dashed border-border-strong px-2 font-mono text-xs hover:bg-hover"
-              onClick={() => go("tests?tab=coverage")}
+              onClick={() => go("tests", { search: { tab: "coverage" } })}
             >
               {s}
             </button>
@@ -394,7 +394,11 @@ function ColumnsTab({
           {data.suggested.length ? (
             <>
               <span className="flex-1" />
-              <Button variant="link" size="sm" onClick={() => go("tests?tab=coverage")}>
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => go("tests", { search: { tab: "coverage" } })}
+              >
                 See test coverage
               </Button>
             </>

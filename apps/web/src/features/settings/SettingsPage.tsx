@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   Chip,
-  CodeBlock,
   cn,
   Dialog,
   DialogContent,
@@ -32,6 +31,7 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/features/shared/Avatar";
 import { MemberPicker, TeamPicker } from "@/features/shared/pickers";
+import { TokensNotAcceptedYet } from "@/features/shared/TokensNotAcceptedYet";
 import { useProjectNav } from "@/features/shell/useProjectNav";
 import {
   projectSettingsGeneralQuery,
@@ -173,7 +173,9 @@ export function SettingsPage({
           {effectiveTab === "tokens" ? (
             <TokensTab workspace={workspace} project={project} act={act} />
           ) : null}
-          {effectiveTab === "danger" ? <DangerTab data={data} act={act} /> : null}
+          {effectiveTab === "danger" ? (
+            <DangerTab data={data} act={act} onDeleted={() => goWs("projects")} />
+          ) : null}
         </div>
       </div>
     </>
@@ -536,7 +538,6 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
   return (
     <Card
       title="API tokens"
-      meta={<span className="text-xs">trigger runs, read artifacts, manage jobs</span>}
       actions={
         <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
           Create token
@@ -590,16 +591,7 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
           </li>
         ))}
       </ul>
-      <div className="flex flex-col gap-1.5 border-t border-border-subtle px-4 py-3">
-        <span className="text-xs font-medium text-fg-muted">Trigger a run</span>
-        <CodeBlock
-          copyText={`curl -X POST ${window.location.origin}/api/workspaces/${workspace}/projects/${project}/runs \\\n  -H "Authorization: Bearer $STARFIELD_TOKEN" \\\n  -d '{"job":"daily_build"}'`}
-        >
-          {`curl -X POST ${window.location.origin}/api/workspaces/${workspace}/projects/${project}/runs \\
-  -H "Authorization: Bearer $STARFIELD_TOKEN" \\
-  -d '{"job":"daily_build"}'`}
-        </CodeBlock>
-      </div>
+      <TokensNotAcceptedYet />
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent
           title="Create API token"
@@ -674,7 +666,7 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
   );
 }
 
-function DangerTab({ data, act }: { data: Data; act: Act }) {
+function DangerTab({ data, act, onDeleted }: { data: Data; act: Act; onDeleted: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const [typed, setTyped] = useState("");
   return (
@@ -733,7 +725,19 @@ function DangerTab({ data, act }: { data: Data; act: Act }) {
               <Button
                 variant="danger"
                 disabled={typed !== data.general.slug}
-                onClick={() => toast("This is a prototype: the project was not deleted")}
+                loading={act.isPending}
+                onClick={() =>
+                  act.mutate(
+                    { action: "delete" },
+                    {
+                      onSuccess: () => {
+                        toast(`Deleted ${data.general.slug}`);
+                        onDeleted();
+                      },
+                      onError: (e) => toast.error(e.message),
+                    },
+                  )
+                }
               >
                 Delete permanently
               </Button>

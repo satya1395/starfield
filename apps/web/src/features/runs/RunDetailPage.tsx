@@ -51,15 +51,21 @@ import { LogViewer } from "./LogViewer";
 
 type Tab = "logs" | "models" | "tests" | "sources" | "artifacts";
 
-export function RunDetailPage({
-  workspace,
-  project,
-  runId,
-}: {
+interface RunDetailProps {
   workspace: string;
   project: string;
   runId: string;
-}) {
+}
+
+/**
+ * Following a re-run keeps the route and changes only `runId`. The log buffer, the chosen step and
+ * the stream fallback all belong to one run, so each run gets a page of its own.
+ */
+export function RunDetailPage(props: RunDetailProps) {
+  return <RunPage key={`${props.workspace}/${props.project}/${props.runId}`} {...props} />;
+}
+
+function RunPage({ workspace, project, runId }: RunDetailProps) {
   const { data } = useSuspenseQuery(runDetailQuery(workspace, project, runId));
   const go = useProjectNav(workspace, project);
   const openLineage = useOpenLineage(workspace, project);
@@ -434,10 +440,6 @@ export function RunDetailPage({
   );
 }
 
-/**
- * Accumulates one step's log from `since` cursors, so a streaming step transfers each line
- * exactly once instead of re-sending the whole step every tick.
- */
 /**
  * One step's log, buffered per (attempt, step) so switching steps never re-downloads a line.
  *
