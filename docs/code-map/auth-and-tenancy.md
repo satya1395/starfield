@@ -115,7 +115,7 @@ sequenceDiagram
     | When does the trial end? | [`trialEnd`](../../apps/api/src/lib/plan.ts#L58) | `overrides.trialEndsAt`, then `workspaces.trial_ends_at`, then `created_at + 30d` |
     | May this workspace run at all? | [`assertCanRun`](../../apps/api/src/lib/plan.ts#L121) | `overrides.runsPaused` first, **on every plan**, refused with the same 402 and the [`RUNS_PAUSED`](../../apps/api/src/lib/plan.ts#L67) sentence |
 
-    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2073), never by the
+    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2084), never by the
     database, and [`overridesOf`](../../apps/api/src/lib/plan.ts#L25) treats a row that does not parse as *no*
     overrides: a hand-written SQL typo must not be the thing that opens a limit. Nothing in the console reads or
     writes this column — it reaches the product only as the numbers `planOf` already returned.
@@ -219,14 +219,14 @@ test; enforcement is the middleware in `context.ts`, which re-implements the sam
 `requireOwner` check for the owner role, and routes pick the guard by hand. Changing a rule here changes nothing until
 the route's guard changes with it.
 
-**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2053): 30 days, 3 projects, 3 repositories, 4
+**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2064): 30 days, 3 projects, 3 repositories, 4
 non-CI environments, 100 compute minutes. `team` has no limits. A row with a null `trial_ends_at` ends 30 days after
 `created_at` ([`trialEnd`](../../apps/api/src/lib/plan.ts#L58)). Each of those numbers is a *default*: an operator may
 override it per workspace (step 13 above).
 
 **Overrides.** `workspaces.overrides` (nullable jsonb,
 [`0025_workspace_overrides.sql`](../../packages/db/drizzle/0025_workspace_overrides.sql#L9)) holds
-[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2073): the four limit names spelled exactly as in
+[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2084): the four limit names spelled exactly as in
 `TRIAL_LIMITS`, plus `trialEndsAt`, `plan`, `runsPaused`, `flags` and `note`. Null means "every default applies", which
 is what every row meant before the column existed. It is written only by `/api/staff/*` or by SQL, and it is covered by
 the `tenant` policy like the rest of the `workspaces` row.
@@ -279,10 +279,10 @@ the `tenant` policy like the rest of the `workspaces` row.
 - **Add or change a permission**: add the `Action` and its rule in
   [`authz.ts`](../../packages/contracts/src/authz.ts#L14) and its test, then enforce it with the matching middleware in
   [`context.ts`](../../apps/api/src/lib/context.ts#L99) on each route, since nothing calls `can()` at runtime.
-- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2053) and the
+- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2064) and the
   `WorkspacePlan` contract, the count to [`planOf`](../../apps/api/src/lib/plan.ts#L75), an `assertCan…` that throws
   `planLimit`, and call it before the first write in the route; background callers must catch 402 like the scheduler.
-  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2073) and in
+  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2084) and in
   [`limitsOf`](../../apps/api/src/lib/plan.ts#L44), so an operator can move it without a deploy; read `limitsOf(ws)`, never
   `TRIAL_LIMITS` directly.
 - **Add a staff route**: in [`staff.ts`](../../apps/api/src/routes/staff.ts#L1) with `guard: requireStaff` and

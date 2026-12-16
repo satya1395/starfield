@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type MetricDetail, type MetricList, RUNNER_PROTOCOL_CURRENT } from "@starfield/contracts";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../app";
 import { getSystemDb, schema } from "../db";
@@ -203,6 +203,16 @@ beforeAll(async () => {
     }),
   );
   if (ok2.status !== 200) throw new Error(`results 2: ${ok2.status}`);
+  // Both runs finished: run 1 cleanly, run 2 with a failed test. Health history reads finished
+  // runs only.
+  for (const [number, status] of [
+    [1, "succeeded"],
+    [2, "failed"],
+  ] as const)
+    await db
+      .update(schema.runs)
+      .set({ status, finishedAt: new Date() })
+      .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, number)));
 });
 
 afterAll(async () => {
@@ -260,8 +270,16 @@ describe("metrics", () => {
           lastBuild: expect.objectContaining({ id: "run_2", number: 2 }),
           trueUpTo: null,
         },
+        history: [
+          { run: 1, state: "healthy" },
+          { run: 2, state: "failed_test" },
+        ],
       }),
     );
+    expect(body.metrics.find((m) => m.name === "new_customers")?.history).toEqual([
+      { run: 1, state: "healthy" },
+      { run: 2, state: "old_data" },
+    ]);
   });
 
   it("shows a metric's definition, why it is old and its lineage", async (ctx) => {

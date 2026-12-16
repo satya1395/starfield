@@ -255,6 +255,20 @@ export const handlers = [
     HttpResponse.json(fx.testsAction(TestsAction.parse(await request.json()))),
   ),
 
+  http.get("/api/workspaces/:workspace/projects/:project/metrics", ({ request }) =>
+    HttpResponse.json(fx.metricsList(new URL(request.url).searchParams.get("env") ?? "prod")),
+  ),
+  http.get(
+    "/api/workspaces/:workspace/projects/:project/metrics/:metric",
+    ({ params, request }) => {
+      const d = fx.metricDetail(
+        String(params.metric),
+        new URL(request.url).searchParams.get("env") ?? "prod",
+      );
+      return d ? HttpResponse.json(d) : notFound("Metric not found");
+    },
+  ),
+
   http.get("/api/workspaces/:workspace/projects/:project/sources", ({ request }) =>
     HttpResponse.json(fx.sourcesPage(new URL(request.url).searchParams.get("env") ?? "prod")),
   ),

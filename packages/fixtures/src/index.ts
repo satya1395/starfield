@@ -7,6 +7,7 @@ export * from "./data";
 export * from "./issues";
 export * from "./jobs";
 export * from "./lineage";
+export * from "./metrics";
 export * from "./projectSettings";
 export * from "./runs";
 export * from "./sources";

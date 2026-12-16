@@ -976,6 +976,13 @@ export const MetricHealth = z.object({
 });
 export type MetricHealth = z.infer<typeof MetricHealth>;
 
+/** A metric's health as it stood when one run in the environment finished. */
+export const MetricHistoryPoint = z.object({
+  run: z.number().int(),
+  state: MetricHealthState,
+});
+export type MetricHistoryPoint = z.infer<typeof MetricHistoryPoint>;
+
 export const MetricSummary = z.object({
   name: z.string(),
   label: z.string(),
@@ -985,6 +992,8 @@ export const MetricSummary = z.object({
   /** Names of the models it is built on. */
   models: z.array(z.string()),
   health: MetricHealth,
+  /** Its health after each of the environment's last 14 finished runs, oldest first. */
+  history: z.array(MetricHistoryPoint),
 });
 export type MetricSummary = z.infer<typeof MetricSummary>;
 
@@ -1007,6 +1016,8 @@ export const MetricLineageStep = z.object({
   /** When its latest result was recorded (ISO); null if it never ran in this environment. */
   at: z.string().nullable(),
   tests: NodeTests,
+  /** For a source: when it last loaded, as its latest freshness check saw it (ISO). */
+  loadedAt: z.string().nullable(),
   /** Failing or warning tests on it, with the rows they flagged. */
   problems: z.array(z.object({ test: z.string(), status: NodeStatus, rows: z.number().int() })),
 });

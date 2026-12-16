@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as fx from "@starfield/fixtures";
-import { sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { createDb } from "./index";
 import * as s from "./schema";
 
@@ -590,6 +590,58 @@ async function main() {
       history: src.history,
     })),
   );
+
+  // Metric layer: graph ids on the models it reads, its sources, the metrics, and the production
+  // build results that give each metric its health (fx.metricSeed tells the story).
+  const seededNames = new Set(modelRows.map((m) => m.name));
+  for (const n of fx.metricSeed.graph) {
+    if (seededNames.has(n.name))
+      await db
+        .update(s.models)
+        .set({ uniqueId: n.uniqueId, upstream: n.upstream, materialization: n.materialization })
+        .where(and(eq(s.models.projectId, analytics.id), eq(s.models.name, n.name)));
+    else
+      await db.insert(s.models).values({
+        workspaceId: ws.id,
+        projectId: analytics.id,
+        name: n.name,
+        uniqueId: n.uniqueId,
+        path: n.path,
+        materialization: n.materialization,
+        folder: n.path.split("/").slice(1, -1).join("/"),
+        upstream: n.upstream,
+        hasTests: false,
+      });
+  }
+  await db
+    .insert(s.metrics)
+    .values(
+      fx.metricSeed.metrics.map((m) => ({ workspaceId: ws.id, projectId: analytics.id, ...m })),
+    );
+  const buildRuns = await db
+    .select({ id: s.runs.id, number: s.runs.number, startedAt: s.runs.startedAt })
+    .from(s.runs)
+    .where(
+      and(
+        eq(s.runs.projectId, analytics.id),
+        eq(s.runs.environmentId, prodEnv.id),
+        inArray(s.runs.number, fx.metricSeed.builds),
+      ),
+    );
+  for (const run of buildRuns) {
+    const started = run.startedAt ?? NOW;
+    await db.insert(s.runResults).values(
+      fx.metricSeed.results(run.number).map((r, i) => ({
+        workspaceId: ws.id,
+        runId: run.id,
+        step: 1,
+        executionMs: r.type === "model" ? 4_000 : 600,
+        ...r,
+        // Results land through the build, not at seed time: "true up to" reads these.
+        createdAt: new Date(started.getTime() + (i + 1) * 20_000),
+      })),
+    );
+  }
 
   // Issues
   await db.insert(s.issues).values(
