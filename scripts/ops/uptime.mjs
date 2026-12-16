@@ -3,16 +3,24 @@
 // it keeps working when the AWS account does not. That is the point: an account-level outage (a
 // suspension, a billing hold) takes every AWS-side alarm down with it.
 //
-//   node scripts/ops/uptime.mjs           -> exits non-zero if any required target is down
-//   node scripts/ops/uptime.mjs --json    -> machine-readable, same exit code
+// The addresses come from UPTIME_URLS (the repository variable of the same name in the workflow),
+// separated by spaces, commas or new lines: each stage's console and its `/api/health`. Every one
+// is required, so an API that stops answering opens the issue as surely as the console.
+//
+//   UPTIME_URLS="https://dev.example.com/ https://dev.example.com/api/health" \
+//     node scripts/ops/uptime.mjs          -> exits 1 if any target is down, 2 if none is set
+//   node scripts/ops/uptime.mjs --json     -> machine-readable, same exit code
 
-const TARGETS = [
-  { name: "marketing site", url: "https://example.com/", required: true },
-  { name: "compare page", url: "https://example.com/compare", required: true },
-  { name: "marketing site (www)", url: "https://www.example.com/", required: true },
-  { name: "dev api", url: "https://dev.example.com/api/health", required: false },
-  { name: "staging api", url: "https://staging.example.com/api/health", required: false },
-];
+const TARGETS = (process.env.UPTIME_URLS ?? "")
+  .split(/[\s,]+/)
+  .filter(Boolean)
+  .map((url) => ({ name: new URL(url).host + new URL(url).pathname, url, required: true }));
+if (!TARGETS.length) {
+  console.log(
+    "UPTIME_URLS is empty: nothing to check. Set it to each stage's console and /api/health.",
+  );
+  process.exit(2);
+}
 
 const TIMEOUT_MS = 20_000;
 const ATTEMPTS = 3; // a single failure is usually the network, not the site

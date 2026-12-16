@@ -257,6 +257,15 @@ jobs:
       - name: Smoke test
         run: ./.github/scripts/smoke.sh "$ZONE"
 
+      # Keeps these images past the repositories' rolling limit of 50 builds, for as long as
+      # staging may stay on them.
+      - name: Tag the released images
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          ./.github/scripts/tag-release.sh "$STAGE" "$SHA" \
+            "${{ steps.images.outputs.api }}" "${{ steps.images.outputs.runner }}"
+
       - name: Summary
         if: always()
         env:

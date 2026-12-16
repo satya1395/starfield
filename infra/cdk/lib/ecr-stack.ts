@@ -10,10 +10,15 @@ export type ImageName = keyof typeof imageRepositories;
 /** The shared stack's id: one per account/region, not per stage. */
 export const sharedEcrStackId = "starfield-shared-ecr";
 
+/** Tag prefix of an image a stage was released with (`.github/scripts/tag-release.sh`). */
+export const RELEASE_TAG_PREFIX = "release-";
+
 /**
  * ECR repositories shared by every stage in the account. Tags are immutable (a commit SHA names
- * one image forever), images are scanned on push, and the last 50 are kept. Retained: deleting
- * the stack must never delete an image a stage is running.
+ * one image forever), images are scanned on push, and the last 50 builds are kept. Released
+ * images are kept by a rule of their own: a stage that stays on a release while 50 newer builds
+ * are pushed must still be able to start a task from it. Retained: deleting the stack must never
+ * delete an image a stage is running.
  */
 export class EcrStack extends Stack {
   readonly repositories: Record<ImageName, Repository>;
@@ -25,7 +30,16 @@ export class EcrStack extends Stack {
         repositoryName: imageRepositories[name],
         imageTagMutability: TagMutability.IMMUTABLE,
         imageScanOnPush: true,
-        lifecycleRules: [{ description: "Keep the last 50 images", maxImageCount: 50 }],
+        // An image matched by the first rule is never expired by the second.
+        lifecycleRules: [
+          {
+            rulePriority: 1,
+            description: "Keep the last 100 released images",
+            tagPrefixList: [RELEASE_TAG_PREFIX],
+            maxImageCount: 100,
+          },
+          { rulePriority: 2, description: "Keep the last 50 images", maxImageCount: 50 },
+        ],
         removalPolicy: RemovalPolicy.RETAIN,
       });
       new CfnOutput(this, `${logicalId}RepositoryUri`, { value: r.repositoryUri });

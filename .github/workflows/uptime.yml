@@ -30,6 +30,10 @@ jobs:
 
       - name: Check the public surfaces
         id: check
+        env:
+          # Each stage's console and its /api/health, e.g.
+          # "https://dev.example.com/ https://dev.example.com/api/health".
+          UPTIME_URLS: ${{ vars.UPTIME_URLS }}
         run: |
           set +e
           node scripts/ops/uptime.mjs > /tmp/uptime.txt 2>&1
@@ -37,8 +41,9 @@ jobs:
           cat /tmp/uptime.txt
           echo "failed=$status" >> "$GITHUB_OUTPUT"
 
+      # Exit 2 means UPTIME_URLS is empty: a setup problem, shown as a failed run, not an outage.
       - name: Open or update the outage issue
-        if: steps.check.outputs.failed != '0'
+        if: steps.check.outputs.failed == '1'
         uses: actions/github-script@v8
         env:
           REPORT_FILE: /tmp/uptime.txt

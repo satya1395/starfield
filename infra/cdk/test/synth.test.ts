@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App, type Stack } from "aws-cdk-lib";
@@ -623,5 +623,52 @@ describe("cdk app", () => {
     t.hasResourceProperties("AWS::SNS::Topic", { TopicName: "starfield-prod-alerts" });
     t.resourceCountIs("AWS::CloudWatch::Alarm", 8);
     t.resourceCountIs("AWS::Logs::MetricFilter", 5);
+  });
+});
+
+describe("web stack details", () => {
+  it("the edge sends app routes to the shell, dotted dbt names included, and files as they are", async () => {
+    const { SPA_REWRITE } = await import("../lib/web-stack");
+    const handler = new Function(`${SPA_REWRITE}; return handler;`)() as (e: {
+      request: { uri: string };
+    }) => { uri: string };
+    const served = (uri: string) => handler({ request: { uri } }).uri;
+    expect(served("/w/acme/p/analytics/models/stripe.payments")).toBe("/index.html");
+    expect(served("/w/acme/p/analytics/runs")).toBe("/index.html");
+    expect(served("/assets/index-3f9a.js")).toBe("/assets/index-3f9a.js");
+    expect(served("/favicon.svg")).toBe("/favicon.svg");
+    expect(served("/index.html")).toBe("/index.html");
+  });
+
+  it("the shell is uploaded only after the chunks it names", () => {
+    const dist = mkdtempSync(join(tmpdir(), "starfield-web-dist-"));
+    outdirs.push(dist);
+    mkdirSync(join(dist, "assets"));
+    writeFileSync(join(dist, "index.html"), "<script src=/assets/a.js></script>");
+    writeFileSync(join(dist, "assets/a.js"), "");
+    const { web } = buildApp(app({ webDist: dist }), "dev");
+    const deployments = Template.fromStack(web).findResources("Custom::CDKBucketDeployment");
+    const shell = Object.entries(deployments).find(([id]) => id.startsWith("DeployShell"));
+    const assets = Object.keys(deployments).find((id) => id.startsWith("DeployAssets"));
+    expect(assets).toBeDefined();
+    expect(shell?.[1].DependsOn).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^DeployAssets/)]),
+    );
+  });
+
+  it("released images are kept apart from the rolling limit of 50 builds", () => {
+    const { ecr } = buildApp(app(), "dev");
+    const repos = Template.fromStack(ecr).findResources("AWS::ECR::Repository");
+    for (const repo of Object.values(repos)) {
+      const rules = JSON.parse(repo.Properties.LifecyclePolicy.LifecyclePolicyText).rules;
+      expect(rules[0]).toMatchObject({
+        rulePriority: 1,
+        selection: { tagStatus: "tagged", tagPrefixList: ["release-"], countNumber: 100 },
+      });
+      expect(rules[1]).toMatchObject({
+        rulePriority: 2,
+        selection: { tagStatus: "any", countNumber: 50 },
+      });
+    }
   });
 });

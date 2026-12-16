@@ -439,6 +439,8 @@ async function checkMigrations() {
   const appliedWhen = applied?.newest === null ? undefined : Number(applied.newest);
   const pending = entries.filter((e) => appliedWhen === undefined || e.when > appliedWhen);
   const ahead = appliedCount > entries.length;
+  // The newest row can be present while an older one is missing: then only the count tells.
+  const missing = !pending.length && appliedCount < entries.length;
 
   const table = [
     "| | Count | Newest |",
@@ -447,13 +449,17 @@ async function checkMigrations() {
     `| database | ${appliedCount} | ${appliedWhen ?? "—"} |`,
   ].join("\n");
 
-  if (!pending.length && !ahead)
+  if (!pending.length && !ahead && !missing)
     return { status: "ok", summary: `up to date on ${newest?.tag}`, details: table };
 
   const notes = [];
   if (pending.length)
     notes.push(
       `Not applied yet: ${pending.map((e) => code(e.tag)).join(", ")}. Migrate with \`DATABASE_URL=<owner url> pnpm db:migrate\` — and mind the reversed order for the drop migrations noted in docs/OPERATIONS.md.`,
+    );
+  if (missing)
+    notes.push(
+      `The database has ${appliedCount} applied migrations but the repo's journal has ${entries.length}, and the newest is applied: a row for an older migration is missing. Compare \`drizzle.__drizzle_migrations\` with \`packages/db/drizzle/meta/_journal.json\` before migrating again.`,
     );
   if (ahead)
     notes.push(
@@ -463,7 +469,9 @@ async function checkMigrations() {
     status: "drift",
     summary: pending.length
       ? `${pending.length} migration(s) not applied`
-      : "database is ahead of the repo",
+      : missing
+        ? `${entries.length - appliedCount} older migration row(s) missing`
+        : "database is ahead of the repo",
     details: `${table}\n\n${notes.map((n) => `- ${n}`).join("\n")}`,
   };
 }

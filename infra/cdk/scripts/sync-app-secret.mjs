@@ -31,6 +31,13 @@ const PER_STAGE = [
 ];
 
 /**
+ * The stage's own database and address. Read from the environment or `.env.<stage>` only, never
+ * from dev's `.env`: a staging secret holding dev's DATABASE_URL would let staging read and
+ * change dev's database. Missing ones stop the sync.
+ */
+const STAGE_ONLY = ["DATABASE_URL", "DB_APP_URL", "APP_ORIGIN", "STAFF_API_TOKEN"];
+
+/**
  * Precedence: the process environment, then `.env.<stage>` (staging, prod…), then `.env` (dev's
  * values, which stages deliberately share for WorkOS and the webhook secret). The files are read
  * here rather than `source`d by the operator: a value with an unquoted `&` once made `source`
@@ -46,7 +53,7 @@ function readDotenv(file, { skip = [] } = {}) {
   }
 }
 readDotenv(`.env.${stage}`);
-readDotenv(".env", { skip: stage === "dev" ? [] : PER_STAGE });
+readDotenv(".env", { skip: stage === "dev" ? [] : [...PER_STAGE, ...STAGE_ONLY] });
 for (const k of PER_STAGE) env[k] ??= "";
 
 /** Host of a connection string, for the summary line: a host is not a secret, a mismatch is a bug. */
@@ -100,8 +107,15 @@ const value = {
 };
 if (!value.DATABASE_URL || !origin) {
   console.error(
-    "DATABASE_URL (env or .env) and APP_ORIGIN (e.g. https://dev.example.com) are required",
+    stage === "dev"
+      ? "DATABASE_URL and APP_ORIGIN (e.g. https://dev.example.com) are required, in the environment or .env"
+      : `DATABASE_URL, DB_APP_URL and APP_ORIGIN are required in the environment or .env.${stage}; dev's .env is not used for them`,
   );
+  process.exit(1);
+}
+// Empty falls back to DATABASE_URL, which bypasses row-level security: for local tests only.
+if (stage !== "dev" && !value.DB_APP_URL) {
+  console.error(`DB_APP_URL is required in the environment or .env.${stage}`);
   process.exit(1);
 }
 execFileSync(

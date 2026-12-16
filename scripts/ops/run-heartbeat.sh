@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fails when a stage has enabled cron jobs but no run has succeeded in 26 hours. See the SQL
+# Fails when a stage has enabled jobs due at least daily but no scheduled run of them has succeeded
+# in 26 hours. See the SQL
 # alongside for why this exists. psql is preinstalled on GitHub's ubuntu runners; the connection
 # string never reaches the log, and psql's own stderr is scrubbed in case it echoes one.
 set -uo pipefail
@@ -12,11 +13,11 @@ status=$?
 [ $status -eq 0 ] || { echo "$stage: could not query the database"; exit 2; }
 
 IFS='|' read -r jobs good last expired <<< "$out"
-echo "$stage: $jobs scheduled job(s), $good good run(s) in 26h, last run $last"
+echo "$stage: $jobs job(s) due daily or more, $good good scheduled run(s) in 26h, last scheduled run $last"
 [ "$expired" = "-" ] || echo "$stage: WORKSPACES PAST THEIR TRIAL: $expired"
 
 if [ "$jobs" -eq 0 ]; then
-  echo "$stage: no enabled cron jobs, so nothing is expected"
+  echo "$stage: no enabled job is due daily or more often, so nothing is expected"
   exit 0
 fi
 if [ "$good" -eq 0 ]; then

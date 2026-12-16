@@ -46,6 +46,20 @@ export interface WebStackProps extends StackProps {
 }
 
 /** Static SPA on S3 + CloudFront; `/api/*` goes to the API origin so web and API share one origin. */
+/**
+ * CloudFront Function (cloudfront-js-2.0) for the console's routes. Files live under `/assets/` or
+ * are root files with a web file extension; every other path is an app route and gets the shell.
+ */
+export const SPA_REWRITE = `function handler(event) {
+  var req = event.request;
+  var uri = req.uri;
+  var isFile =
+    uri.indexOf("/assets/") === 0 ||
+    /^\\/[^/]+\\.(html|js|css|map|json|txt|xml|webmanifest|ico|png|svg|jpg|jpeg|gif|webp|woff2?)$/.test(uri);
+  if (!isFile) req.uri = "/index.html";
+  return req;
+}`;
+
 export class WebStack extends Stack {
   readonly distribution: Distribution;
   readonly url: string;
@@ -75,17 +89,12 @@ export class WebStack extends Stack {
     this.logs = logs;
 
     const host = cfg.dnsZone ? siteDomain(cfg) : undefined;
-    // SPA routing at the edge: app routes (no file extension) serve index.html; real files
-    // (hashed assets) are fetched as-is, so a missing chunk is a 404, never HTML with a 200.
+    // SPA routing at the edge: every app route serves index.html, and real files (the hashed
+    // chunks and the few root files) are fetched as-is, so a missing chunk is a 404, never HTML
+    // with a 200. A dot alone does not mark a file: app routes carry dbt names like
+    // `stripe.payments`.
     const spaRewrite = new CdnFunction(this, "SpaRewrite", {
-      code: FunctionCode.fromInline(
-        `function handler(event) {
-  var req = event.request;
-  var last = req.uri.split("/").pop();
-  if (last.indexOf(".") === -1) req.uri = "/index.html";
-  return req;
-}`,
-      ),
+      code: FunctionCode.fromInline(SPA_REWRITE),
     });
     this.distribution = new Distribution(this, "Cdn", {
       defaultRootObject: "index.html",
@@ -139,14 +148,17 @@ export class WebStack extends Stack {
     this.url = host ? `https://${host}` : `https://${this.distribution.distributionDomainName}`;
 
     // `pnpm build` produces apps/web/dist; synth without it (CI lint, tests) still works.
-    const dist = resolve(import.meta.dirname, "../../../apps/web/dist");
+    // `-c webDist=` points elsewhere (the synth test).
+    const dist =
+      (this.node.tryGetContext("webDist") as string | undefined) ??
+      resolve(import.meta.dirname, "../../../apps/web/dist");
     if (existsSync(dist)) {
       // Two uploads with opposite cache rules. A hashed chunk under assets/ never changes once
       // it has its name, so browsers and the edge may keep it for a year and nothing needs
       // invalidating. The shell (index.html and the few root files) is re-checked on every load,
       // so a deploy shows up on the next navigation. Invalidating /* on every deploy would also cure stale UI,
       // but it makes every visit after every deploy cold.
-      new BucketDeployment(this, "DeployAssets", {
+      const assets = new BucketDeployment(this, "DeployAssets", {
         sources: [Source.asset(dist)],
         destinationBucket: site,
         exclude: ["*"],
@@ -156,7 +168,7 @@ export class WebStack extends Stack {
         // its own chunks instead of breaking. Assets are ~1 MB per build; no cleanup needed yet.
         prune: false,
       });
-      new BucketDeployment(this, "DeployShell", {
+      const shell = new BucketDeployment(this, "DeployShell", {
         sources: [Source.asset(dist)],
         destinationBucket: site,
         exclude: ["assets/*"],
@@ -167,6 +179,8 @@ export class WebStack extends Stack {
         distributionPaths: ["/index.html", "/"],
         prune: false,
       });
+      // The new shell names the new chunks, so it may only go live once they are uploaded.
+      shell.node.addDependency(assets);
     } else {
       Annotations.of(this).addWarning("apps/web/dist not found; run pnpm build before deploying");
     }

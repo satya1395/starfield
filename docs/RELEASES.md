@@ -174,6 +174,9 @@ a deploy pinned to an older digest, or the first deploy of a new stage:
    `--all` also updates `starfield-<stage>-secrets`, the one stack whose values an operator, not
    CloudFormation, owns.
 5. Watch the four alarms and `/api/health`; an API deploy that trips one rolls itself back.
+6. Tag the images the stage now runs, so they outlive the rolling limit of 50 builds:
+   `./.github/scripts/tag-release.sh <stage> <sha> <api digest> <runner digest>`. The workflow
+   does this for staging; dev deploys every commit and needs no tag.
 
 **Rolling back the runner image**, which has no service to roll it back: redeploy the runner stack
 with the previous digest, `--exclusively`. Runs already executing keep the image they started with.
@@ -184,7 +187,9 @@ with the previous digest, `--exclusively`. Runs already executing keep the image
 never run the same bytes. Instead:
 
 1. `starfield-shared-ecr` (`infra/cdk/lib/ecr-stack.ts`, one per account) holds `starfield/api` and
-   `starfield/runner`: immutable tags, scan on push, the last 50 images kept, retained.
+   `starfield/runner`: immutable tags, scan on push, retained. The last 50 builds are kept, and
+   separately the last 100 images tagged `release-<stage>-<sha>`, the ones a stage was released
+   with, so a stage that stays on a release can always start a task from it.
 2. CI on `main`, after checks pass, builds both images once for `linux/amd64` (no provenance or
    SBOM attestations, so the digest is the image manifest itself), pushes them tagged with the
    commit SHA, and records the digests. A re-run for the same commit reuses what was pushed.

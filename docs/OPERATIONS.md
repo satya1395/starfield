@@ -35,7 +35,7 @@ plus the shared ECR stack once per account:
 
 | Stack | Holds | Touched by app deploys |
 |---|---|---|
-| `starfield-shared-ecr` | ECR `starfield/api` and `starfield/runner`: immutable tags, scan on push, last 50 images kept; retained | no |
+| `starfield-shared-ecr` | ECR `starfield/api` and `starfield/runner`: immutable tags, scan on push, last 50 builds and last 100 released images kept; retained | no |
 | `starfield-<stage>-network` | VPC 10.40.0.0/16, 2 AZ; reject-traffic flow logs; S3 gateway endpoint; NAT + interface endpoints when `natGateway: true` | no |
 | `starfield-<stage>-dns` | (zone only) Route 53 zone for the stage, delegated from your parent DNS zone with one NS record | no |
 | `starfield-<stage>-secrets` | `starfield/<stage>/app` (see Secrets), generated `…/session` (64 chars), `…/runner-token` (48 chars) and `…/scheduler-token`; retained | **no — see Deploying** |
@@ -304,9 +304,10 @@ checkout holds, so it would report the local build rather than the stage — add
 `--stacks api,runner,web` after a `pnpm build` from the deployed commit if you want it.
 
 Two more scheduled checks watch a running stage from outside AWS: `.github/workflows/uptime.yml`
-(every 15 minutes, opens an issue when the console or `/api/health` is down) and
-`.github/workflows/run-heartbeat.yml` (daily: a stage with enabled cron jobs must have a run that
-succeeded in the last 26 hours). "Is it up?" and "is it doing work?" are different questions; an
+(every 15 minutes, opens an issue when any address in the repository variable `UPTIME_URLS` is
+down; list each stage's console and its `/api/health`) and `.github/workflows/run-heartbeat.yml`
+(daily: a stage with enabled jobs due at least once a day must have a scheduled run of one of them
+that succeeded in the last 26 hours; weekly jobs are not expected in that window). "Is it up?" and "is it doing work?" are different questions; an
 API that answers 200 while every scheduled run is refused looks healthy to the first check only.
 
 ## Secrets
@@ -345,6 +346,9 @@ value.
   the shell already had, possibly another stage's database.
 - `GITHUB_APP_SLUG`, `GITHUB_APP_ID` and the private key are per stage and are never taken from
   `.env` for any stage but dev: a stage with no App of its own gets empty values.
+- `DATABASE_URL`, `DB_APP_URL`, `APP_ORIGIN` and `STAFF_API_TOKEN` are never taken from `.env` for
+  any stage but dev either. A stage without its own `DATABASE_URL`, `DB_APP_URL` or `APP_ORIGIN`
+  stops the sync, so it can never be pointed at dev's database.
 - The GitHub App key is never pasted: `GITHUB_APP_PRIVATE_KEY_FILE` names a gitignored
   `secrets/*.pem` (`*.pem`, `*.key` and `/secrets/` are ignored, and excluded from Docker and CDK
   asset staging), and the script base64-encodes it into `GITHUB_APP_PRIVATE_KEY_B64`. CI never
