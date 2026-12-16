@@ -101,9 +101,16 @@ export function verifyState(state: string | undefined, now = Date.now()): string
   }
 }
 
-/** Where "Install GitHub App" goes; null when this stage has no App configured. */
+/**
+ * Whether an installation can be connected on this stage. The App's OAuth client is part of it:
+ * without it nobody can prove that an installation is theirs, and the callback refuses them all.
+ */
+const canConnect = () =>
+  Boolean(env.GITHUB_APP_SLUG && env.GITHUB_APP_CLIENT_ID && env.GITHUB_APP_CLIENT_SECRET);
+
+/** Where "Install GitHub App" goes; null when no installation can be connected on this stage. */
 export function installUrl(workspaceId: string): string | null {
-  if (!env.GITHUB_APP_SLUG) return null;
+  if (!canConnect()) return null;
   return `https://github.com/apps/${env.GITHUB_APP_SLUG}/installations/new?state=${signedState(workspaceId)}`;
 }
 
@@ -115,7 +122,7 @@ export function installUrl(workspaceId: string): string | null {
  * and the cookie is how the callback still knows the workspace.
  */
 export function installStartUrl(workspaceSlug: string): string | null {
-  if (!env.GITHUB_APP_SLUG) return null;
+  if (!canConnect()) return null;
   return `/api/github/install?workspace=${encodeURIComponent(workspaceSlug)}`;
 }
 
@@ -320,7 +327,7 @@ export async function userCanAccessInstallation(
  * then picks the one unclaimed installation the user belongs to.
  */
 export function authorizeUrl(workspaceId: string): string | null {
-  if (!env.GITHUB_APP_CLIENT_ID) return null;
+  if (!canConnect()) return null;
   return `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(env.GITHUB_APP_CLIENT_ID)}&state=${signedState(workspaceId)}`;
 }
 
@@ -336,7 +343,7 @@ export function manageStartUrl(workspaceSlug: string): string | null {
 
 /** The start route for that flow, so the state also travels in the cookie. */
 export function attachStartUrl(workspaceSlug: string): string | null {
-  if (!env.GITHUB_APP_SLUG || !env.GITHUB_APP_CLIENT_ID) return null;
+  if (!canConnect()) return null;
   return `/api/github/attach?workspace=${encodeURIComponent(workspaceSlug)}`;
 }
 

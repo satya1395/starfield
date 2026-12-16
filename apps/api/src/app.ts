@@ -4,6 +4,8 @@ import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { authRoutes } from "./auth/routes";
 import { noteRequestError, requestLog } from "./lib/requestLog";
+import { firstRunRoutes } from "./routes/firstRun";
+import { githubRoutes } from "./routes/github";
 import { internalRoutes } from "./routes/internal";
 import { jobRoutes } from "./routes/jobs";
 import { modelRoutes } from "./routes/models";
@@ -13,9 +15,11 @@ import { projectRoutes } from "./routes/projects";
 import { qualityRoutes } from "./routes/quality";
 import { runnerRoutes } from "./routes/runner";
 import { runRoutes } from "./routes/runs";
+import { staffRoutes } from "./routes/staff";
 import { upgradeReportRoutes } from "./routes/upgradeReport";
 import { workspaceRoutes } from "./routes/workspace";
 import { workspaceAdminRoutes } from "./routes/workspaceAdmin";
+import { webhookRoutes } from "./webhooks/github";
 
 export const VERSION = "0.1.0";
 
@@ -65,6 +69,8 @@ export function createApp() {
   // Before the tenant routes: /api/workspaces/slug-available must not be read as a workspace slug.
   app.route("/", onboardingRoutes);
   app.route("/", workspaceRoutes);
+  app.route("/", firstRunRoutes);
+  app.route("/", githubRoutes);
   app.route("/", projectRoutes);
   app.route("/", jobRoutes);
   app.route("/", runRoutes);
@@ -75,6 +81,9 @@ export function createApp() {
   app.route("/", workspaceAdminRoutes);
   app.route("/", runnerRoutes);
   app.route("/", internalRoutes);
+  // Staff/support console: bearer STAFF_API_TOKEN only, cross-tenant, no session.
+  app.route("/", staffRoutes);
+  app.route("/", webhookRoutes);
 
   app.doc("/api/openapi.json", {
     openapi: "3.1.0",

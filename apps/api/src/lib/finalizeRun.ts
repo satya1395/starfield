@@ -64,7 +64,7 @@ async function hasBuildResults(runId: string) {
  * GitHub check hanging forever.
  *
  * Call it inside the run's tenant transaction, after the `runs` row has been written, with the
- * run row as it was read (only `checkRunId`, `id`, `workspaceId` and `projectId` are used).
+ * run row as it was read (its `status` may be the old one; pass the new one in `opts`).
  *
  * `durationMs` is what gets billed: pass `null` for a run that never started, so a run nobody
  * could launch is not charged a minute of compute it never used. Usage is unique on `run_id`,

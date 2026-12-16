@@ -116,6 +116,14 @@ network the API runs in (server-side request forgery):
 A network-level layer, such as security-group egress rules or an egress proxy, is planned with the
 AWS deployment.
 
+### Pull requests from forks
+
+A CI run executes the pull request's own code: Jinja, macros and packages, with the CI environment's
+warehouse login and the project's variables. Anyone can open a pull request from a fork of a public
+repository, and GitHub serves a fork's commits through the parent repository, so the webhook
+(`apps/api/src/webhooks/github.ts`) builds a pull request only when its head branch is in the
+repository itself. Whoever can push a branch there can already run code as CI.
+
 ### Open
 
 - ECS runner tasks still receive the shared runner token as an environment secret; see
