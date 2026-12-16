@@ -1,0 +1,126 @@
+version: 2
+
+# The project's metric layer. starfield reads these from the manifest and shows, for each
+# metric, the model it is built on and whether that model's latest build can be trusted.
+
+models:
+  - name: metricflow_time_spine
+    description: One row per day, for the semantic layer.
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        granularity: day
+
+semantic_models:
+  - name: orders
+    description: Orders and what was paid for them.
+    model: ref('orders')
+    defaults:
+      agg_time_dimension: order_date
+    entities:
+      - name: order
+        type: primary
+        expr: order_id
+      - name: customer
+        type: foreign
+        expr: customer_id
+    dimensions:
+      - name: order_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: status
+        type: categorical
+    measures:
+      - name: order_total
+        agg: sum
+        expr: amount
+      - name: order_count
+        agg: count
+        expr: order_id
+
+  - name: customers
+    description: Customers and their first order.
+    model: ref('customers')
+    defaults:
+      agg_time_dimension: first_order
+    entities:
+      - name: customer
+        type: primary
+        expr: customer_id
+    dimensions:
+      - name: first_order
+        type: time
+        type_params:
+          time_granularity: day
+    measures:
+      - name: customer_count
+        agg: count_distinct
+        expr: customer_id
+
+metrics:
+  - name: gross_sales
+    label: Gross sales
+    description: What customers paid, before refunds.
+    type: simple
+    type_params:
+      measure: order_total
+    config:
+      meta:
+        owner: Data Platform
+
+  - name: orders_placed
+    label: Orders placed
+    description: Orders customers placed.
+    type: simple
+    type_params:
+      measure: order_count
+    config:
+      meta:
+        owner: Data Platform
+
+  - name: average_order
+    label: Average order
+    description: Gross sales for each order.
+    type: ratio
+    type_params:
+      numerator: gross_sales
+      denominator: orders_placed
+    config:
+      meta:
+        owner: Data Platform
+
+  - name: returned_sales
+    label: Returned sales
+    description: Sales on orders that were returned.
+    type: simple
+    type_params:
+      measure: order_total
+    filter: "{{ Dimension('order__status') }} = 'returned'"
+    config:
+      meta:
+        owner: Data Platform
+
+  - name: net_sales
+    label: Net sales
+    description: Gross sales minus returned sales.
+    type: derived
+    type_params:
+      expr: gross_sales - returned_sales
+      metrics:
+        - name: gross_sales
+        - name: returned_sales
+    config:
+      meta:
+        owner: Finance
+
+  - name: new_customers
+    label: New customers
+    description: Customers placing their first order.
+    type: simple
+    type_params:
+      measure: customer_count
+    config:
+      meta:
+        owner: Growth

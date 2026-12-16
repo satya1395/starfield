@@ -2,13 +2,13 @@
 
 _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do not edit by hand._
 
-132 routes. Everything is under `/api` on the web app's origin. "Contracts" are the `@starfield/contracts` schemas the handler calls `.parse` on: request bodies and queries on the way in, read models on the way out. Who may call what: [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
+134 routes. Everything is under `/api` on the web app's origin. "Contracts" are the `@starfield/contracts` schemas the handler calls `.parse` on: request bodies and queries on the way in, read models on the way out. Who may call what: [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
 
 ## [app.ts](../../apps/api/src/app.ts)
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/docs`](../../apps/api/src/app.ts#L92) |  |
+| GET | [`/api/docs`](../../apps/api/src/app.ts#L94) |  |
 
 ## [auth/routes.ts](../../apps/api/src/auth/routes.ts)
 
@@ -55,6 +55,13 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 | PUT | [`/api/workspaces/:workspace/projects/:project/jobs/:jobId`](../../apps/api/src/routes/jobs.ts#L436) | `JobInput`, `JobDetail` |
 | POST | [`/api/workspaces/:workspace/projects/:project/jobs/:jobId/actions`](../../apps/api/src/routes/jobs.ts#L498) | `RunRow`, `JobAction` |
 | POST | [`/api/workspaces/:workspace/projects/:project/runs`](../../apps/api/src/routes/jobs.ts#L568) | `RunTriggerRequest`, `RunRow` |
+
+## [routes/metrics.ts](../../apps/api/src/routes/metrics.ts)
+
+| Method | Path | Contracts |
+|---|---|---|
+| GET | [`/api/workspaces/:workspace/projects/:project/metrics`](../../apps/api/src/routes/metrics.ts#L182) | `MetricList` |
+| GET | [`/api/workspaces/:workspace/projects/:project/metrics/:metric`](../../apps/api/src/routes/metrics.ts#L242) | `MetricDetail` |
 
 ## [routes/models.ts](../../apps/api/src/routes/models.ts)
 
@@ -129,15 +136,15 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| POST | [`/api/runner/claim`](../../apps/api/src/routes/runner.ts#L585) | `RunnerClaimRequest` |
-| POST | [`/api/runner/connection-tests/:id/finish`](../../apps/api/src/routes/runner.ts#L643) | `ConnectionTestFinish` |
-| GET | [`/api/runner/runs/:id/defer-manifest`](../../apps/api/src/routes/runner.ts#L682) |  |
-| POST | [`/api/runner/runs/:id/heartbeat`](../../apps/api/src/routes/runner.ts#L697) | `RunnerHeartbeat` |
-| PATCH | [`/api/runner/runs/:id/steps/:index`](../../apps/api/src/routes/runner.ts#L720) | `RunnerStepUpdate` |
-| POST | [`/api/runner/runs/:id/logs`](../../apps/api/src/routes/runner.ts#L777) | `RunnerLogBatch` |
-| POST | [`/api/runner/runs/:id/results`](../../apps/api/src/routes/runner.ts#L827) | `RunnerResultsBatch` |
-| POST | [`/api/runner/runs/:id/artifacts/:name`](../../apps/api/src/routes/runner.ts#L970) |  |
-| POST | [`/api/runner/runs/:id/finish`](../../apps/api/src/routes/runner.ts#L1022) | `RunnerFinish` |
+| POST | [`/api/runner/claim`](../../apps/api/src/routes/runner.ts#L599) | `RunnerClaimRequest` |
+| POST | [`/api/runner/connection-tests/:id/finish`](../../apps/api/src/routes/runner.ts#L657) | `ConnectionTestFinish` |
+| GET | [`/api/runner/runs/:id/defer-manifest`](../../apps/api/src/routes/runner.ts#L696) |  |
+| POST | [`/api/runner/runs/:id/heartbeat`](../../apps/api/src/routes/runner.ts#L711) | `RunnerHeartbeat` |
+| PATCH | [`/api/runner/runs/:id/steps/:index`](../../apps/api/src/routes/runner.ts#L734) | `RunnerStepUpdate` |
+| POST | [`/api/runner/runs/:id/logs`](../../apps/api/src/routes/runner.ts#L791) | `RunnerLogBatch` |
+| POST | [`/api/runner/runs/:id/results`](../../apps/api/src/routes/runner.ts#L841) | `RunnerResultsBatch` |
+| POST | [`/api/runner/runs/:id/artifacts/:name`](../../apps/api/src/routes/runner.ts#L984) |  |
+| POST | [`/api/runner/runs/:id/finish`](../../apps/api/src/routes/runner.ts#L1036) | `RunnerFinish` |
 
 ## [routes/runs.ts](../../apps/api/src/routes/runs.ts)
 
