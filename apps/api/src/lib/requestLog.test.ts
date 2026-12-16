@@ -6,7 +6,7 @@ import { type RequestLogLine, setRequestLogSinkForTests } from "./requestLog";
 describe("request log", () => {
   const lines: RequestLogLine[] = [];
   setRequestLogSinkForTests((l) => lines.push(l));
-  afterAll(() => setRequestLogSinkForTests((l) => console.log(JSON.stringify(l))));
+  afterAll(() => setRequestLogSinkForTests(() => {}));
   const app = createApp();
 
   it("logs a refused request with its status, duration and message, never the query string", async () => {

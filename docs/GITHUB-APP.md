@@ -285,8 +285,9 @@ With "Request user authorization during installation" on, GitHub adds a one-time
 redirect. The callback trades it for a user token (`GITHUB_APP_CLIENT_ID` / `_SECRET`), asks
 `GET /user/installations` whether that user can access the installation, and drops the token. A
 return without a code, a code GitHub rejects, or an installation the user cannot see is refused
-with `?github=unverified` and logged with the workspace, user and installation id. With a client id
-configured the callback never accepts an install without a code. No token is stored; sign-in stays
+with `?github=unverified` and logged with the workspace, user and installation id. The callback never
+accepts a new installation without a code, so a stage without the App's client id and secret cannot
+connect one, and Get started does not offer it. No token is stored; sign-in stays
 with WorkOS.
 
 ### Attaching an installation made on GitHub
@@ -422,11 +423,11 @@ signing valid JWTs until you delete it.
    A plain `aws ecs update-service --force-new-deployment` on the same cluster and service also
    works and skips a CDK diff, since no stack input changed.
 6. **Verify with a request that mints a fresh installation token** — the restart cleared the token
-   cache, so this proves the *new* key signs a JWT GitHub accepts. Either load Get started for a
-   workspace with an installation on that stage and confirm the repository count line renders (it
-   calls `countRepositories`, which mints a token via `appJwt()` → `installationToken()`), or start
-   a run against a connected repository and confirm the clone succeeds (`cloneToken()`, same
-   path). A 401/403 from GitHub here means the new key did not sync or the task did not restart —
+   cache, so this proves the *new* key signs a JWT GitHub accepts. Either open New project in a
+   workspace with an installation on that stage and confirm the repository list loads (it calls
+   `searchRepositories`, which mints a token via `appJwt()` → `installationToken()`), or start a run
+   against a connected repository and confirm the clone succeeds (`cloneToken()`, same path). The
+   repository count on Get started proves nothing here: it is read from the database. A 401/403 from GitHub here means the new key did not sync or the task did not restart —
    recheck steps 4–5 before touching GitHub.
 7. **Delete the old key on GitHub** — same Private keys list, remove the old fingerprint. Only
    after step 6 passes: until then the old key still works, so a failed rotation is not an outage.

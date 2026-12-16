@@ -1,5 +1,5 @@
 import { DbtProbe, GithubRepoPage } from "@starfield/contracts";
-import { and, eq, isNull, ne, or } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
@@ -22,6 +22,7 @@ import {
   probeDbtProject,
   repositoryReachable,
   searchRepositories,
+  signedState,
   userInstallations,
   verifyState,
 } from "../lib/github";
@@ -32,6 +33,14 @@ type Vars = AppContext["var"];
 type InstallationRow = typeof schema.githubInstallations.$inferSelect;
 
 const admin = [requireUser, requireWorkspace, requireWorkspaceAdmin] as const;
+
+/**
+ * Whether a membership may connect GitHub. The routes that talk to GitHub name their workspace in
+ * the query or the state, so `requireWorkspace` never sees them and its checks are repeated here: a
+ * deactivated admin keeps their role and their session.
+ */
+const mayConnect = (m: typeof schema.memberships.$inferSelect) =>
+  !m.deprovisionedAt && (m.role === "owner" || m.role === "admin");
 
 /** The workspace named by an unverified state, used only to send the browser somewhere useful. */
 function unverifiedWorkspaceId(state: string | undefined): string | null {
@@ -95,11 +104,10 @@ async function startFlow(c: Context<{ Variables: Vars }>, flow: "install" | "att
         .limit(1)
     : [];
   if (!ws) throw notFound("Workspace not found");
-  if (ws.membership.role !== "owner" && ws.membership.role !== "admin")
+  if (!mayConnect(ws.membership))
     return c.redirect(`${env.WEB_ORIGIN}/w/${ws.workspace.slug}/get-started?github=forbidden`, 302);
-  let target = flow === "attach" ? authorizeUrl(ws.workspace.id) : installUrl(ws.workspace.id);
-  if (!target) throw notFound("No GitHub App is configured for this stage");
-  const state = new URL(target).searchParams.get("state") ?? "";
+  let target: string;
+  let state: string;
   if (flow === "manage") {
     // GitHub's configure page for this workspace's installation; the state travels only in the
     // cookie because that page keeps no query string.
@@ -111,6 +119,7 @@ async function startFlow(c: Context<{ Variables: Vars }>, flow: "install" | "att
           accountType: schema.githubInstallations.accountType,
         })
         .from(schema.githubInstallations)
+        .where(eq(schema.githubInstallations.workspaceId, ws.workspace.id))
         .limit(1),
     );
     if (!inst) return c.redirect(`${env.WEB_ORIGIN}/w/${ws.workspace.slug}/get-started`, 302);
@@ -118,6 +127,12 @@ async function startFlow(c: Context<{ Variables: Vars }>, flow: "install" | "att
       inst.accountType === "User"
         ? `https://github.com/settings/installations/${inst.installationId}`
         : `https://github.com/organizations/${inst.accountLogin}/settings/installations/${inst.installationId}`;
+    state = signedState(ws.workspace.id);
+  } else {
+    const url = flow === "attach" ? authorizeUrl(ws.workspace.id) : installUrl(ws.workspace.id);
+    if (!url) throw notFound("No GitHub App is configured for this stage");
+    target = url;
+    state = new URL(url).searchParams.get("state") ?? "";
   }
   setCookie(c, STATE_COOKIE, state, {
     httpOnly: true,
@@ -209,20 +224,18 @@ export const githubRoutes = newRouter<Vars>()
           ? `${env.WEB_ORIGIN}/w/${ws.workspace.slug}/get-started?github=${outcome}`
           : `${env.WEB_ORIGIN}/`;
       if (!verified || !ws) return c.redirect(back("expired"), 302);
-      if (ws.membership.role !== "owner" && ws.membership.role !== "admin")
-        return c.redirect(back("forbidden"), 302);
+      if (!mayConnect(ws.membership)) return c.redirect(back("forbidden"), 302);
 
       const code = c.req.query("code");
       // The person, not only the installation: with "Request user authorization during
       // installation" on, GitHub adds a one-time `code` to the redirect. It buys a user token for
       // one question — which installations does this user belong to? — and is then dropped.
       // Without that answer an admin of any workspace could claim any unclaimed installation.
-      const mine = env.GITHUB_APP_CLIENT_ID
-        ? code
-          ? await exchangeUserCode(code)
-              .then((token) => userInstallations(token))
-              .catch(() => null)
-          : null
+      // A stage without the App's OAuth client cannot ask, so it cannot attach anything new.
+      const mine = code
+        ? await exchangeUserCode(code)
+            .then((token) => userInstallations(token))
+            .catch(() => null)
         : null;
       let installationId = Number(c.req.query("installation_id"));
       if (!Number.isInteger(installationId) || installationId <= 0) {
@@ -256,7 +269,7 @@ export const githubRoutes = newRouter<Vars>()
       // GitHub only adds one on install — and needs no proof: the workspace proved itself when it
       // attached.
       const alreadyOurs = claimed?.workspaceId === ws.workspace.id;
-      if (!alreadyOurs && env.GITHUB_APP_CLIENT_ID && !mine?.some((i) => i.id === installationId)) {
+      if (!alreadyOurs && !mine?.some((i) => i.id === installationId)) {
         console.warn(
           `[github] setup refused: workspace ${ws.workspace.slug} user ${user.id} installation ${installationId} ${code ? "not accessible to the user" : "no code on the redirect"}`,
         );
@@ -300,6 +313,18 @@ export const githubRoutes = newRouter<Vars>()
               updatedAt: new Date(),
             },
           });
+        // Projects on the installation this one replaces let go of it first, as when GitHub says it
+        // was deleted: the workspace no longer owns it, and a run would still mint clone tokens
+        // from the id. The ones the new installation reaches are linked again below.
+        await tenant
+          .update(schema.projects)
+          .set({ installationId: null, githubDisconnectedAt: new Date() })
+          .where(
+            and(
+              eq(schema.projects.workspaceId, ws.workspace.id),
+              ne(schema.projects.installationId, installationId),
+            ),
+          );
         // A reinstall (the App removed and installed again, or moved to another account) must
         // bring the workspace's projects back with it: every project not on this installation
         // whose repository the new installation can reach is re-linked and un-disconnected.
@@ -311,10 +336,7 @@ export const githubRoutes = newRouter<Vars>()
             and(
               eq(schema.projects.workspaceId, ws.workspace.id),
               eq(schema.projects.sample, false),
-              or(
-                isNull(schema.projects.installationId),
-                ne(schema.projects.installationId, installationId),
-              ),
+              isNull(schema.projects.installationId),
             ),
           );
         let relinked = 0;

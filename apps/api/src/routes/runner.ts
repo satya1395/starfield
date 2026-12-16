@@ -29,6 +29,7 @@ import { badRequest, notFound, unauthorized, upgradeRequired } from "../lib/http
 import { ingestManifest, type ParsedManifest, parseManifest } from "../lib/manifest";
 import { metric } from "../lib/metrics";
 import { defineRoute, newRouter } from "../lib/openapi";
+import { waitsForPullRequest } from "../lib/runQueue";
 import { profileFor, resolveSecret } from "../lib/secrets";
 
 const bearer = (c: { req: { header: (n: string) => string | undefined } }) => {
@@ -619,6 +620,7 @@ export const runnerRoutes = router
           join projects p on p.id = r.project_id
           where r.status = 'queued' and lower(c.type::text) = any(${adapters}::text[])
             and (not p.sample or ${protocol} >= ${RUNNER_PROTOCOL_SAMPLE})
+            and not ${waitsForPullRequest("r")}
           order by r.created_at limit 1 for update skip locked)
         returning id`);
           const id = claimed.rows[0]?.id;

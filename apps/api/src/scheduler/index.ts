@@ -1,11 +1,12 @@
 import { withAdvisoryLock } from "@starfield/db";
-import { and, asc, eq, isNotNull, lt, notInArray } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lt, notInArray, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { getDb, getSystemDb, schema, withTenant } from "../db";
 import { env } from "../env";
 import { finalizeRun } from "../lib/finalizeRun";
 import { launchRunners } from "../lib/launcher";
 import { metric } from "../lib/metrics";
+import { waitsForPullRequest } from "../lib/runQueue";
 import { failUnstartableRun } from "../routes/runner";
 import { createRun } from "../routes/runs";
 import { cronOf, dueAt, nextRunLabel } from "./cron";
@@ -281,6 +282,8 @@ export async function launchForQueued(
       and(
         eq(schema.runs.status, "queued"),
         lt(schema.runs.createdAt, new Date(now.getTime() - 60_000)),
+        // No runner may claim it yet, so a launch would be wasted and giving up would be wrong.
+        sql`not ${waitsForPullRequest("runs")}`,
       ),
     )
     .orderBy(asc(schema.runs.createdAt));

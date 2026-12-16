@@ -49,11 +49,29 @@ function note(run: Run, what: string, e: unknown) {
   );
 }
 
-/** Opens the check for a freshly queued pull-request run and remembers its id on the run. */
+/**
+ * The run's check. A run can be claimed, and even finished, while its check is being opened, so a
+ * run read before that has no id yet and the row is asked again.
+ */
+async function checkIdOf(run: Run): Promise<number | null> {
+  if (run.checkRunId || (run.kind !== "ci" && run.kind !== "merge")) return run.checkRunId;
+  const [row] = await getDb()
+    .select({ id: schema.runs.checkRunId })
+    .from(schema.runs)
+    .where(eq(schema.runs.id, run.id))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/**
+ * Opens the check for a queued pull-request or merge run and remembers its id on the run. Call it
+ * after the run is committed: GitHub cannot take a check back. When the run has moved on
+ * meanwhile, the check catches up here.
+ */
 export async function openCheck(run: Run, headSha: string): Promise<void> {
-  const ctx = await context(run);
-  if (!ctx) return;
   try {
+    const ctx = await context(run);
+    if (!ctx) return;
     const id = await createCheckRun(ctx.installationId, ctx.project.repoFullName, {
       name: ctx.name,
       head_sha: headSha,
@@ -62,10 +80,19 @@ export async function openCheck(run: Run, headSha: string): Promise<void> {
       external_id: run.id,
       output: { title: "Queued", summary: `Run #${run.number} is waiting for a runner.` },
     });
-    await getDb()
+    // The update holds the row to the end of this transaction, so the run cannot finish between
+    // the status read here and the check that shows it.
+    const [current] = await getDb()
       .update(schema.runs)
       .set({ checkRunId: id, checkHeadSha: headSha })
-      .where(eq(schema.runs.id, run.id));
+      .where(eq(schema.runs.id, run.id))
+      .returning();
+    if (!current || current.status === "queued") return;
+    if (current.status === "running") await startCheck(current);
+    else
+      await completeCheck(current, current.status, current.result, {
+        couldNotStart: current.status === "failed" && current.startedAt === null,
+      });
   } catch (e) {
     note(run, "open", e);
   }
@@ -73,11 +100,12 @@ export async function openCheck(run: Run, headSha: string): Promise<void> {
 
 /** The runner claimed the run: the check shows as in progress. */
 export async function startCheck(run: Run): Promise<void> {
-  if (!run.checkRunId) return;
+  const checkRunId = await checkIdOf(run);
+  if (!checkRunId) return;
   const ctx = await context(run);
   if (!ctx) return;
   try {
-    await updateCheckRun(ctx.installationId, ctx.project.repoFullName, run.checkRunId, {
+    await updateCheckRun(ctx.installationId, ctx.project.repoFullName, checkRunId, {
       status: "in_progress",
       started_at: new Date().toISOString(),
       output: { title: "Running", summary: `Run #${run.number} is building.` },
@@ -97,7 +125,8 @@ export async function completeCheck(
   summary: string,
   opts: { couldNotStart?: boolean } = {},
 ): Promise<void> {
-  if (!run.checkRunId) return;
+  const checkRunId = await checkIdOf(run);
+  if (!checkRunId) return;
   const ctx = await context(run);
   if (!ctx) return;
   const conclusion: CheckConclusion = opts.couldNotStart
@@ -113,7 +142,7 @@ export async function completeCheck(
           ? "Cancelled"
           : "Failed";
   try {
-    await updateCheckRun(ctx.installationId, ctx.project.repoFullName, run.checkRunId, {
+    await updateCheckRun(ctx.installationId, ctx.project.repoFullName, checkRunId, {
       status: "completed",
       conclusion,
       completed_at: new Date().toISOString(),

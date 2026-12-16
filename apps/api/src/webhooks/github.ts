@@ -201,7 +201,10 @@ const handleDelivery = async (c: Context) => {
     // Only a branch head that moved forward: no tags, no deleted branches.
     if (!push.ref.startsWith("refs/heads/") || push.deleted || !/^[0-9a-f]{40}$/.test(push.after))
       return c.json({ ok: true, ignored: "ref" });
-    const created = await withTenant(row.workspaceId, () => buildMerge(push, row.workspaceId));
+    const { created, checks } = await withTenant(row.workspaceId, () =>
+      buildMerge(push, row.workspaceId),
+    );
+    await openChecks(row.workspaceId, checks);
     return c.json({ ok: true, runs: created }, 202);
   }
   const pr = payload as PullRequestEvent;
@@ -212,7 +215,10 @@ const handleDelivery = async (c: Context) => {
   // the parent too, so the runner would find them. Only commits already in the repository are built.
   if (pr.pull_request.head.repo?.full_name !== pr.repository.full_name)
     return c.json({ ok: true, ignored: "fork" });
-  const created = await withTenant(row.workspaceId, () => buildPullRequest(pr, row.workspaceId));
+  const { created, checks } = await withTenant(row.workspaceId, () =>
+    buildPullRequest(pr, row.workspaceId),
+  );
+  await openChecks(row.workspaceId, checks);
   return c.json({ ok: true, runs: created }, 202);
 };
 
@@ -243,6 +249,20 @@ export const webhookRoutes = newRouter<object>().openapi(
     }
   },
 );
+
+/** A check to open on `sha` for a run this delivery queued. */
+interface Check {
+  run: Awaited<ReturnType<typeof createRun>>;
+  sha: string;
+}
+
+/**
+ * Opens the checks once the runs are committed, each in a transaction of its own: a delivery that
+ * fails halfway rolls its runs back, and a check already on GitHub would point at nothing.
+ */
+async function openChecks(workspaceId: string, checks: Check[]) {
+  for (const { run, sha } of checks) await withTenant(workspaceId, () => openCheck(run, sha));
+}
 
 /** The projects of this workspace that build `repo` from `branch`. */
 async function projectsOn(workspaceId: string, repo: string, branch: string) {
@@ -285,7 +305,10 @@ async function recordDelivery(projectId: string, event: string, description: str
   await db
     .update(schema.repositories)
     .set({
-      deliveries: [{ event, description, code, when: "just now" }, ...repo.deliveries].slice(0, 20),
+      deliveries: [
+        { event, description, code, at: new Date().toISOString() },
+        ...repo.deliveries,
+      ].slice(0, 20),
     })
     .where(eq(schema.repositories.id, repo.id));
 }
@@ -299,6 +322,7 @@ async function buildMerge(payload: PushEvent, workspaceId: string) {
   const branch = payload.ref.slice("refs/heads/".length);
   const projects = await projectsOn(workspaceId, payload.repository.full_name, branch);
   const created: number[] = [];
+  const checks: Check[] = [];
   const short = payload.after.slice(0, 7);
   for (const project of projects) {
     const jobs = await jobsOn(project.id, "merge");
@@ -321,7 +345,7 @@ async function buildMerge(payload: PushEvent, workspaceId: string) {
         });
         created.push(run.number);
         metric("RunsCreated", 1, { dimensions: { Kind: "merge" } });
-        await openCheck(run, payload.after);
+        checks.push({ run, sha: payload.after });
       } catch (e) {
         if (!(e instanceof HTTPException && e.status === 402)) throw e;
         skipped = e.message;
@@ -336,7 +360,7 @@ async function buildMerge(payload: PushEvent, workspaceId: string) {
       skipped ? 402 : 202,
     );
   }
-  return created;
+  return { created, checks };
 }
 
 /** Queues a CI run per `pr` job of every project on this repository and base branch. */
@@ -347,6 +371,7 @@ async function buildPullRequest(payload: PullRequestEvent, workspaceId: string) 
     payload.pull_request.base.ref,
   );
   const created: number[] = [];
+  const checks: Check[] = [];
   for (const project of projects) {
     const jobs = await jobsOn(project.id, "pr");
     let skipped = "";
@@ -371,8 +396,7 @@ async function buildPullRequest(payload: PullRequestEvent, workspaceId: string) 
         });
         created.push(run.number);
         metric("RunsCreated", 1, { dimensions: { Kind: "ci" } });
-        // The check on the PR's head commit; the run's id ties later updates back to it.
-        await openCheck(run, payload.pull_request.head.sha);
+        checks.push({ run, sha: payload.pull_request.head.sha });
       } catch (e) {
         // Out of trial minutes: record why on the delivery instead of failing GitHub's request.
         if (!(e instanceof HTTPException && e.status === 402)) throw e;
@@ -388,5 +412,5 @@ async function buildPullRequest(payload: PullRequestEvent, workspaceId: string) 
       skipped ? 402 : 202,
     );
   }
-  return created;
+  return { created, checks };
 }

@@ -32,12 +32,12 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/github/install`](../../apps/api/src/routes/github.ts#L138) |  |
-| GET | [`/api/github/manage`](../../apps/api/src/routes/github.ts#L148) |  |
-| GET | [`/api/github/attach`](../../apps/api/src/routes/github.ts#L162) |  |
-| GET | [`/api/github/setup`](../../apps/api/src/routes/github.ts#L177) |  |
-| GET | [`/api/workspaces/:workspace/github/repositories`](../../apps/api/src/routes/github.ts#L346) | `GithubRepoPage` |
-| GET | [`/api/workspaces/:workspace/github/repositories/:owner/:repo/dbt-project`](../../apps/api/src/routes/github.ts#L362) | `DbtProbe` |
+| GET | [`/api/github/install`](../../apps/api/src/routes/github.ts#L153) |  |
+| GET | [`/api/github/manage`](../../apps/api/src/routes/github.ts#L163) |  |
+| GET | [`/api/github/attach`](../../apps/api/src/routes/github.ts#L177) |  |
+| GET | [`/api/github/setup`](../../apps/api/src/routes/github.ts#L192) |  |
+| GET | [`/api/workspaces/:workspace/github/repositories`](../../apps/api/src/routes/github.ts#L368) | `GithubRepoPage` |
+| GET | [`/api/workspaces/:workspace/github/repositories/:owner/:repo/dbt-project`](../../apps/api/src/routes/github.ts#L384) | `DbtProbe` |
 
 ## [routes/internal.ts](../../apps/api/src/routes/internal.ts)
 
@@ -129,15 +129,15 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| POST | [`/api/runner/claim`](../../apps/api/src/routes/runner.ts#L584) | `RunnerClaimRequest` |
-| POST | [`/api/runner/connection-tests/:id/finish`](../../apps/api/src/routes/runner.ts#L641) | `ConnectionTestFinish` |
-| GET | [`/api/runner/runs/:id/defer-manifest`](../../apps/api/src/routes/runner.ts#L680) |  |
-| POST | [`/api/runner/runs/:id/heartbeat`](../../apps/api/src/routes/runner.ts#L695) | `RunnerHeartbeat` |
-| PATCH | [`/api/runner/runs/:id/steps/:index`](../../apps/api/src/routes/runner.ts#L718) | `RunnerStepUpdate` |
-| POST | [`/api/runner/runs/:id/logs`](../../apps/api/src/routes/runner.ts#L775) | `RunnerLogBatch` |
-| POST | [`/api/runner/runs/:id/results`](../../apps/api/src/routes/runner.ts#L825) | `RunnerResultsBatch` |
-| POST | [`/api/runner/runs/:id/artifacts/:name`](../../apps/api/src/routes/runner.ts#L968) |  |
-| POST | [`/api/runner/runs/:id/finish`](../../apps/api/src/routes/runner.ts#L1020) | `RunnerFinish` |
+| POST | [`/api/runner/claim`](../../apps/api/src/routes/runner.ts#L585) | `RunnerClaimRequest` |
+| POST | [`/api/runner/connection-tests/:id/finish`](../../apps/api/src/routes/runner.ts#L643) | `ConnectionTestFinish` |
+| GET | [`/api/runner/runs/:id/defer-manifest`](../../apps/api/src/routes/runner.ts#L682) |  |
+| POST | [`/api/runner/runs/:id/heartbeat`](../../apps/api/src/routes/runner.ts#L697) | `RunnerHeartbeat` |
+| PATCH | [`/api/runner/runs/:id/steps/:index`](../../apps/api/src/routes/runner.ts#L720) | `RunnerStepUpdate` |
+| POST | [`/api/runner/runs/:id/logs`](../../apps/api/src/routes/runner.ts#L777) | `RunnerLogBatch` |
+| POST | [`/api/runner/runs/:id/results`](../../apps/api/src/routes/runner.ts#L827) | `RunnerResultsBatch` |
+| POST | [`/api/runner/runs/:id/artifacts/:name`](../../apps/api/src/routes/runner.ts#L970) |  |
+| POST | [`/api/runner/runs/:id/finish`](../../apps/api/src/routes/runner.ts#L1022) | `RunnerFinish` |
 
 ## [routes/runs.ts](../../apps/api/src/routes/runs.ts)
 
@@ -160,12 +160,12 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/staff/workspaces`](../../apps/api/src/routes/staff.ts#L198) | `ListQuery`, `StaffWorkspaceList` |
-| GET | [`/api/staff/workspaces/:slug`](../../apps/api/src/routes/staff.ts#L238) |  |
-| PATCH | [`/api/staff/workspaces/:slug/overrides`](../../apps/api/src/routes/staff.ts#L251) | `WorkspaceOverridesPatch` |
-| POST | [`/api/staff/workspaces/:slug/extend-trial`](../../apps/api/src/routes/staff.ts#L275) | `StaffExtendTrial` |
-| POST | [`/api/staff/workspaces/:slug/pause-runs`](../../apps/api/src/routes/staff.ts#L302) |  |
-| POST | [`/api/staff/workspaces/:slug/resume-runs`](../../apps/api/src/routes/staff.ts#L317) |  |
+| GET | [`/api/staff/workspaces`](../../apps/api/src/routes/staff.ts#L218) | `ListQuery`, `StaffWorkspaceList` |
+| GET | [`/api/staff/workspaces/:slug`](../../apps/api/src/routes/staff.ts#L258) |  |
+| PATCH | [`/api/staff/workspaces/:slug/overrides`](../../apps/api/src/routes/staff.ts#L271) | `WorkspaceOverridesPatch` |
+| POST | [`/api/staff/workspaces/:slug/extend-trial`](../../apps/api/src/routes/staff.ts#L290) | `StaffExtendTrial` |
+| POST | [`/api/staff/workspaces/:slug/pause-runs`](../../apps/api/src/routes/staff.ts#L314) |  |
+| POST | [`/api/staff/workspaces/:slug/resume-runs`](../../apps/api/src/routes/staff.ts#L330) |  |
 
 ## [routes/upgradeReport.ts](../../apps/api/src/routes/upgradeReport.ts)
 
@@ -222,7 +222,7 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| POST | [`/api/webhooks/github`](../../apps/api/src/webhooks/github.ts#L220) |  |
+| POST | [`/api/webhooks/github`](../../apps/api/src/webhooks/github.ts#L226) |  |
 
 ## Unlocated
 

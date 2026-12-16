@@ -5,9 +5,8 @@ import { createApp } from "./app";
 
 /**
  * Every route gets an OpenAPI operation. This asserts the merged document at
- * `/api/openapi.json` is well-formed and, crucially, that its operation count matches
- * docs/generated/api-routes.md — generated separately from the running app's own route table
- * (see apps/api/scripts/gen-routes.ts) — so the two cannot silently drift apart.
+ * `/api/openapi.json` is well-formed and that it names exactly the routes the app serves, as does
+ * docs/generated/api-routes.md (see apps/api/scripts/gen-routes.ts).
  */
 const app = createApp();
 
@@ -73,26 +72,32 @@ describe("GET /api/openapi.json", () => {
     expect(runnerOp?.["x-internal"]).toBe(true);
   });
 
-  it("has exactly one operation per route documented in docs/generated/api-routes.md", async () => {
+  it("documents every route the app serves, in the document and in docs/generated/api-routes.md", async () => {
+    // Neither describes a resource, so neither has an operation.
+    const meta = new Set(["GET /api/openapi.json", "GET /api/docs"]);
+    const sorted = (routes: Iterable<string>) =>
+      [...new Set(routes)].filter((r) => !meta.has(r)).sort();
+
+    // Hono writes `:run`, OpenAPI writes `{run}`. "ALL" entries are middleware, not routes.
+    const served = sorted(
+      app.routes
+        .filter((r) => r.method !== "ALL")
+        .map((r) => `${r.method} ${r.path.replace(/:(\w+)/g, "{$1}")}`),
+    );
+    expect(served.length).toBeGreaterThan(0);
+
     const res = await app.request("/api/openapi.json");
     const doc = (await res.json()) as { paths: Record<string, Record<string, OperationObject>> };
-    const openapiCount = operations(doc).length;
+    expect(sorted(operations(doc).map((o) => `${o.method.toUpperCase()} ${o.path}`))).toEqual(
+      served,
+    );
 
     const docPath = resolve(import.meta.dirname, "../../../docs/generated/api-routes.md");
-    const docText = readFileSync(docPath, "utf8");
-    const declaredCount = docText.match(/^\d+ routes\./m);
-    expect(declaredCount, "docs/generated/api-routes.md is missing its route count line").not.toBe(
-      null,
+    const rows = readFileSync(docPath, "utf8").matchAll(
+      /^(?:\| |- )(GET|POST|PUT|PATCH|DELETE) (?:\| \[)?`([^`]+)`/gm,
     );
-    const routesDocCount = Number(declaredCount?.[0]?.split(" ")[0]);
-
-    // /api/openapi.json itself and /api/docs are not routes with contracts to document, and the
-    // doc's own count includes them (see its "Unlocated" section) while never listing them as an
-    // `.openapi()` operation — they are excluded from both sides on purpose.
-    const undocumented = new Set(["/api/openapi.json", "/api/docs"]);
-    const routesDocCountWithoutMeta =
-      routesDocCount - [...undocumented].filter((p) => docText.includes(`\`${p}\``)).length;
-
-    expect(openapiCount).toBe(routesDocCountWithoutMeta);
+    expect(
+      sorted([...rows].map((m) => `${m[1]} ${(m[2] as string).replace(/:(\w+)/g, "{$1}")}`)),
+    ).toEqual(served);
   });
 });

@@ -675,13 +675,13 @@ async function main() {
         event: "push",
         description: "main · a3f9c1e fix: orders customer fk",
         code: 200,
-        when: "42 min ago",
+        at: new Date(Date.now() - 42 * 60_000).toISOString(),
       },
       {
         event: "pull_request",
         description: "#312 synchronize · triggered ci #4810",
         code: 200,
-        when: "1h ago",
+        at: new Date(Date.now() - 60 * 60_000).toISOString(),
       },
     ],
     commits: [

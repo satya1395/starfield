@@ -680,7 +680,7 @@ export const repositories = pgTable("repositories", {
   syncingUntil: timestamp("syncing_until", { withTimezone: true }),
   branches: jsonb("branches").$type<{ name: string; note: string }[]>().notNull().default([]),
   deliveries: jsonb("deliveries")
-    .$type<{ event: string; description: string; code: number; when: string }[]>()
+    .$type<{ event: string; description: string; code: number; at: string }[]>()
     .notNull()
     .default([]),
   commits: jsonb("commits")

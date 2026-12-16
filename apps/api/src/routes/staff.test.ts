@@ -332,6 +332,27 @@ describe("the knobs", () => {
     await expect(assertCanRun(workspaceId)).resolves.toBeUndefined();
   });
 
+  it("keeps every change when several arrive at once", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const at = `/api/staff/workspaces/${SLUG}`;
+    const detail = async () =>
+      StaffWorkspaceDetail.parse(await (await staff({ method: "GET", path: at })).json());
+    const before = await detail();
+    const trail = (await staffAudit()).length;
+    const done = await Promise.all([
+      staff({ method: "POST", path: `${at}/extend-trial`, body: { days: 2 } }),
+      staff({ method: "PATCH", path: `${at}/overrides`, body: { projects: 7 } }),
+      staff({ method: "POST", path: `${at}/pause-runs`, body: {} }),
+      staff({ method: "POST", path: `${at}/extend-trial`, body: { days: 3 } }),
+    ]);
+    expect(done.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    const after = await detail();
+    expect(after.overrides).toMatchObject({ projects: 7, runsPaused: true });
+    expect((after.trialDaysLeft ?? 0) - (before.trialDaysLeft ?? 0)).toBe(5);
+    expect((await staffAudit()).length).toBe(trail + 4);
+    await staff({ method: "POST", path: `${at}/resume-runs`, body: {} });
+  });
+
   it("pauses runs on a paid plan too", async (ctx) => {
     if (!reachable) return ctx.skip();
     const { assertCanRun } = await import("../lib/plan");

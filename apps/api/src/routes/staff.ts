@@ -67,19 +67,6 @@ async function workspaceBySlug(slug: string): Promise<WorkspaceRow> {
   return ws;
 }
 
-/** Writes the staff audit row into the workspace's own trail. Owner pool: no tenant scope here. */
-async function auditStaff(workspaceId: string, text: string) {
-  await getSystemDb().insert(schema.auditEvents).values({
-    workspaceId,
-    actorUserId: null,
-    actorLabel: STAFF_ACTOR,
-    tag: "SUPPORT",
-    text,
-    projectSlug: "workspace",
-    source: "staff",
-  });
-}
-
 interface Counts {
   [key: string]: unknown;
   minutes_this_month: number;
@@ -171,13 +158,46 @@ export function mergeOverrides(
   return parsed.data;
 }
 
-/** Writes the merged overrides back; an empty object is stored as SQL NULL, not `{}`. */
-async function saveOverrides(ws: WorkspaceRow, next: WorkspaceOverrides) {
-  await getSystemDb()
-    .update(schema.workspaces)
-    .set({ overrides: Object.keys(next).length === 0 ? null : next, updatedAt: new Date() })
-    .where(eq(schema.workspaces.id, ws.id));
-  return { ...ws, overrides: Object.keys(next).length === 0 ? null : next } as WorkspaceRow;
+/**
+ * Changes one workspace's overrides and writes the line its audit trail gets, or neither. The
+ * workspace is locked and read inside the transaction, so two changes at once both survive: a
+ * patch that started earlier cannot put back the overrides from before a pause. An empty result
+ * is stored as SQL NULL, not `{}`. Owner pool: there is no tenant scope here.
+ */
+async function changeOverrides(
+  slug: string,
+  decide: (ws: WorkspaceRow) => {
+    patch: z.infer<typeof WorkspaceOverridesPatch>;
+    audit: string;
+  },
+) {
+  const saved = await getSystemDb().transaction(async (tx) => {
+    const [ws] = await tx
+      .select()
+      .from(schema.workspaces)
+      .where(eq(schema.workspaces.slug, slug))
+      .limit(1)
+      .for("no key update");
+    if (!ws) throw notFound(`No workspace with slug ${slug}`);
+    const { patch, audit } = decide(ws);
+    const next = mergeOverrides(overridesOf(ws), patch);
+    const [row] = await tx
+      .update(schema.workspaces)
+      .set({ overrides: Object.keys(next).length === 0 ? null : next, updatedAt: new Date() })
+      .where(eq(schema.workspaces.id, ws.id))
+      .returning();
+    await tx.insert(schema.auditEvents).values({
+      workspaceId: ws.id,
+      actorUserId: null,
+      actorLabel: STAFF_ACTOR,
+      tag: "SUPPORT",
+      text: audit,
+      projectSlug: "workspace",
+      source: "staff",
+    });
+    return row as WorkspaceRow;
+  });
+  return detailOf(saved);
 }
 
 /** The detail body: the list row, the raw overrides, and what `planOf` answers right now. */
@@ -257,18 +277,13 @@ export const staffRoutes = newRouter<StaffEnv["Variables"]>()
       response: StaffWorkspaceDetail,
     }),
     async (c) => {
-      const ws = await workspaceBySlug(c.req.param("slug") ?? "");
       const patch = WorkspaceOverridesPatch.parse(await c.req.json());
-      const next = mergeOverrides(overridesOf(ws), patch);
-      const saved = await saveOverrides(ws, next);
       const changed = Object.keys(patch);
-      await auditStaff(
-        ws.id,
+      const audit =
         changed.length === 0
           ? "Support reviewed the workspace overrides (no change)"
-          : `Support changed workspace overrides: ${changed.join(", ")}`,
-      );
-      return c.json(await detailOf(saved));
+          : `Support changed workspace overrides: ${changed.join(", ")}`;
+      return c.json(await changeOverrides(c.req.param("slug") ?? "", () => ({ patch, audit })));
     },
   )
   .openapi(
@@ -281,21 +296,18 @@ export const staffRoutes = newRouter<StaffEnv["Variables"]>()
       response: StaffWorkspaceDetail,
     }),
     async (c) => {
-      const ws = await workspaceBySlug(c.req.param("slug") ?? "");
       const { days } = StaffExtendTrial.parse(await c.req.json());
-      // From the *effective* end, so extending twice adds up and an earlier override is kept.
-      const ends = new Date(trialEnd(ws).getTime() + days * 86_400_000);
-      const saved = await saveOverrides(
-        ws,
-        mergeOverrides(overridesOf(ws), { trialEndsAt: ends.toISOString() }),
-      );
-      await auditStaff(
-        ws.id,
-        `Support ${days < 0 ? "shortened" : "extended"} the trial by ${Math.abs(days)} day${
-          Math.abs(days) === 1 ? "" : "s"
-        }, to ${ends.toISOString()}`,
-      );
-      return c.json(await detailOf(saved));
+      const detail = await changeOverrides(c.req.param("slug") ?? "", (ws) => {
+        // From the *effective* end, so extending twice adds up and an earlier override is kept.
+        const ends = new Date(trialEnd(ws).getTime() + days * 86_400_000).toISOString();
+        return {
+          patch: { trialEndsAt: ends },
+          audit: `Support ${days < 0 ? "shortened" : "extended"} the trial by ${Math.abs(days)} day${
+            Math.abs(days) === 1 ? "" : "s"
+          }, to ${ends}`,
+        };
+      });
+      return c.json(detail);
     },
   )
   .openapi(
@@ -307,10 +319,11 @@ export const staffRoutes = newRouter<StaffEnv["Variables"]>()
       response: StaffWorkspaceDetail,
     }),
     async (c) => {
-      const ws = await workspaceBySlug(c.req.param("slug") ?? "");
-      const saved = await saveOverrides(ws, mergeOverrides(overridesOf(ws), { runsPaused: true }));
-      await auditStaff(ws.id, "Support paused runs for this workspace");
-      return c.json(await detailOf(saved));
+      const detail = await changeOverrides(c.req.param("slug") ?? "", () => ({
+        patch: { runsPaused: true },
+        audit: "Support paused runs for this workspace",
+      }));
+      return c.json(detail);
     },
   )
   .openapi(
@@ -322,10 +335,11 @@ export const staffRoutes = newRouter<StaffEnv["Variables"]>()
       response: StaffWorkspaceDetail,
     }),
     async (c) => {
-      const ws = await workspaceBySlug(c.req.param("slug") ?? "");
-      // `null` removes the key rather than storing `false`: no override is the plain state.
-      const saved = await saveOverrides(ws, mergeOverrides(overridesOf(ws), { runsPaused: null }));
-      await auditStaff(ws.id, "Support resumed runs for this workspace");
-      return c.json(await detailOf(saved));
+      const detail = await changeOverrides(c.req.param("slug") ?? "", () => ({
+        // `null` removes the key rather than storing `false`: no override is the plain state.
+        patch: { runsPaused: null },
+        audit: "Support resumed runs for this workspace",
+      }));
+      return c.json(detail);
     },
   );

@@ -4,9 +4,11 @@ import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createApp } from "../app";
-import { getSystemDb, schema } from "../db";
+import { getSystemDb, schema, withTenant } from "../db";
 import { env } from "../env";
+import { completeCheck, openCheck } from "../lib/checkRuns";
 import { setGithubFetchForTests, signedState, verifyState } from "../lib/github";
+import { launchForQueued } from "../scheduler";
 
 /**
  * The GitHub App against TEST_DATABASE_URL (docs/GITHUB-APP.md). Every call to GitHub goes
@@ -111,6 +113,8 @@ const dbtFiles = new Set(["acme/analytics-dbt/dbt/dbt_project.yml"]);
 let calls: string[] = [];
 /** Every check-run write, in order: the only thing starfield ever writes to GitHub. */
 let checks: { method: string; path: string; body: Record<string, unknown> }[] = [];
+/** Whether each opened check's run was already committed, seen from another connection. */
+let committedFirst: boolean[] = [];
 
 setGithubFetchForTests(async (input, init) => {
   const url = String(input);
@@ -128,11 +132,12 @@ setGithubFetchForTests(async (input, init) => {
       installations: userInstallations.map((id) => ({ id, account: { login: "satya1395" } })),
     });
   if (/^\/repos\/[^/]+\/[^/]+\/check-runs/.test(path)) {
-    checks.push({
-      method: init?.method ?? "GET",
-      path,
-      body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
-    });
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    checks.push({ method: init?.method ?? "GET", path, body });
+    if (init?.method === "POST")
+      committedFirst.push(
+        (await getSystemDb().$count(schema.runs, eq(schema.runs.id, String(body.external_id)))) > 0,
+      );
     return json({ id: 777 });
   }
   if (path.endsWith("/access_tokens"))
@@ -365,6 +370,109 @@ describe("connecting an installation", () => {
       .from(schema.githubInstallations)
       .where(eq(schema.githubInstallations.installationId, OTHER_INSTALL));
     expect(rows).toHaveLength(0);
+  });
+
+  it("attaches nothing new on a stage without the App's OAuth client", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const clientId = env.GITHUB_APP_CLIENT_ID;
+    env.GITHUB_APP_CLIENT_ID = "";
+    try {
+      userInstallations = [INSTALL, OTHER_INSTALL];
+      const res = await s.call(setupUrl(signedState(workspaceId), OTHER_INSTALL));
+      expect(res.headers.get("location")).toBe(
+        `${env.WEB_ORIGIN}/w/${SLUG}/get-started?github=unverified`,
+      );
+      // The install could only end in that refusal, so it is not offered.
+      expect((await s.call(`/api/github/install?workspace=${SLUG}`)).status).toBe(404);
+      const g = GetStarted.parse(
+        await (await s.call(`/api/workspaces/${SLUG}/get-started`)).json(),
+      );
+      expect(g.github.installUrl).toBeNull();
+    } finally {
+      env.GITHUB_APP_CLIENT_ID = clientId;
+      userInstallations = [INSTALL];
+    }
+    const rows = await getSystemDb()
+      .select()
+      .from(schema.githubInstallations)
+      .where(eq(schema.githubInstallations.installationId, OTHER_INSTALL));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("refuses a deactivated admin, who still has a role and a session", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    const mine = eq(schema.memberships.workspaceId, workspaceId);
+    const [owner] = await db
+      .select({ id: schema.memberships.id })
+      .from(schema.memberships)
+      .where(and(mine, eq(schema.memberships.role, "owner")));
+    const set = (deprovisionedAt: Date | null) =>
+      db
+        .update(schema.memberships)
+        .set({ deprovisionedAt })
+        .where(eq(schema.memberships.id, owner?.id as string));
+    await set(new Date());
+    try {
+      for (const path of [
+        `/api/github/install?workspace=${SLUG}`,
+        `/api/github/attach?workspace=${SLUG}`,
+        `/api/github/manage?workspace=${SLUG}`,
+        setupUrl(signedState(workspaceId)),
+      ])
+        expect((await s.call(path)).headers.get("location"), path).toBe(
+          `${env.WEB_ORIGIN}/w/${SLUG}/get-started?github=forbidden`,
+        );
+    } finally {
+      await set(null);
+    }
+  });
+
+  it("disconnects the projects a replacement installation cannot reach", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    await db.insert(schema.projects).values([
+      {
+        workspaceId,
+        slug: "gh-left-behind",
+        name: "gh-left-behind",
+        repoFullName: "acme/only-on-the-old-account",
+        ownerTeam: "data-team",
+        installationId: INSTALL,
+      },
+      // Never connected through the App: replacing an installation is not its business.
+      {
+        workspaceId,
+        slug: "gh-unconnected",
+        name: "gh-unconnected",
+        repoFullName: "acme/unconnected",
+        ownerTeam: "data-team",
+      },
+    ]);
+    const project = async (slug: string) =>
+      (await db.select().from(schema.projects).where(eq(schema.projects.slug, slug)))[0];
+    userInstallations = [INSTALL, OTHER_INSTALL];
+    const res = await s.call(setupUrl(signedState(workspaceId), OTHER_INSTALL));
+    expect(res.headers.get("location")).toContain("github=connected");
+
+    expect(await project("gh-left-behind")).toMatchObject({ installationId: null });
+    expect((await project("gh-left-behind"))?.githubDisconnectedAt).not.toBeNull();
+    expect(await project("gh-relink")).toMatchObject({
+      installationId: OTHER_INSTALL,
+      githubDisconnectedAt: null,
+    });
+    expect(await project("gh-unconnected")).toMatchObject({
+      installationId: null,
+      githubDisconnectedAt: null,
+    });
+
+    // Back to the first installation for the tests that follow.
+    await s.call(setupUrl(signedState(workspaceId)));
+    expect(await project("gh-relink")).toMatchObject({ installationId: INSTALL });
+    await db
+      .delete(schema.projects)
+      .where(inArray(schema.projects.slug, ["gh-left-behind", "gh-unconnected"]));
+    userInstallations = [INSTALL];
   });
 
   it("attaches the one unclaimed installation the user belongs to, from the attach link", async (ctx) => {
@@ -680,6 +788,7 @@ describe("check runs on pull requests", () => {
   const pullRequest = (
     action: string,
     from: { full_name: string } | null = { full_name: "acme/analytics-dbt" },
+    sha = HEAD,
   ) =>
     webhook("pull_request", {
       action,
@@ -688,7 +797,7 @@ describe("check runs on pull requests", () => {
       repository: { full_name: "acme/analytics-dbt" },
       pull_request: {
         title: "Add customer churn model",
-        head: { ref: "feat/churn", sha: HEAD, repo: from },
+        head: { ref: "feat/churn", sha, repo: from },
         base: { ref: "main" },
       },
     });
@@ -731,9 +840,19 @@ describe("check runs on pull requests", () => {
       })
       .onConflictDoNothing();
     checks = [];
+    committedFirst = [];
 
     const res = await pullRequest("opened");
     expect(res.status).toBe(202);
+    // GitHub cannot take a check back, so it is posted only for a run that is really there.
+    expect(committedFirst).toEqual([true]);
+    const [repo] = await db
+      .select({ deliveries: schema.repositories.deliveries })
+      .from(schema.repositories)
+      .where(eq(schema.repositories.projectId, project.id));
+    expect(repo?.deliveries[0]).toMatchObject({ event: "pull_request", code: 202 });
+    const at = new Date(repo?.deliveries[0]?.at ?? "").getTime();
+    expect(Math.abs(Date.now() - at)).toBeLessThan(60_000);
     const { runs } = (await res.json()) as { runs: number[] };
     expect(runs).toHaveLength(1);
     const [run] = await db
@@ -779,6 +898,70 @@ describe("check runs on pull requests", () => {
     expect(output.title).toBe("Passed with warnings");
     expect(output.summary).toContain("5 models · 16 tests · 2 warnings");
     expect(output.summary).toContain(`/runs/${run?.number}`);
+  });
+
+  it("builds one push of a pull request at a time", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    const push = async (digit: string) => {
+      const res = await pullRequest("synchronize", undefined, digit.repeat(40));
+      const { runs } = (await res.json()) as { runs: number[] };
+      const [run] = await db
+        .select()
+        .from(schema.runs)
+        .where(
+          and(eq(schema.runs.workspaceId, workspaceId), eq(schema.runs.number, runs[0] as number)),
+        );
+      return run as typeof schema.runs.$inferSelect;
+    };
+    const status = async (id: string) =>
+      (await db.select().from(schema.runs).where(eq(schema.runs.id, id)))[0]?.status;
+    const first = await push("a");
+    const second = await push("b");
+
+    // Two runners asking at once, then a third: only the first push is handed out.
+    const asked = await Promise.all([claimRun(first.id), claimRun(second.id)]);
+    expect(asked[1]).toBeNull();
+    expect(await claimRun(second.id)).toBeNull();
+    expect(await status(first.id)).toBe("running");
+    expect(await status(second.id)).toBe("queued");
+
+    // The sweep neither launches for the one that waits nor gives up on it.
+    const later = new Date(Date.now() + 60 * 60_000);
+    await db
+      .update(schema.runs)
+      .set({ launchAttempts: 3, lastLaunchedAt: new Date(0) })
+      .where(eq(schema.runs.id, second.id));
+    await launchForQueued(later, async () => 0, "ecs");
+    expect(await status(second.id)).toBe("queued");
+
+    await db.update(schema.runs).set({ status: "failed" }).where(eq(schema.runs.id, first.id));
+    const spec = await claimRun(second.id);
+    expect(spec?.repo.sha).toBe("b".repeat(40));
+    await runnerCall(spec as RunSpec, "finish", { status: "succeeded", summary: "done" });
+  });
+
+  it("catches the check up when the run ended before the check was open", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    const [run] = await db
+      .select()
+      .from(schema.runs)
+      .where(and(eq(schema.runs.workspaceId, workspaceId), eq(schema.runs.kind, "ci")))
+      .limit(1);
+    if (!run) throw new Error("no ci run to use");
+    await db
+      .update(schema.runs)
+      .set({ status: "succeeded", checkRunId: null, startedAt: new Date() })
+      .where(eq(schema.runs.id, run.id));
+    checks = [];
+    await withTenant(workspaceId, () => openCheck({ ...run, checkRunId: null }, HEAD));
+    expect(checks.map((c) => c.body.status)).toEqual(["queued", "completed"]);
+    expect(checks[1]?.body.conclusion).toBe("success");
+    // And the other way round: a run read before its check was open still finds it.
+    checks = [];
+    await withTenant(workspaceId, () => completeCheck({ ...run, checkRunId: null }, "failed", ""));
+    expect(checks[0]?.path).toBe("/repos/acme/analytics-dbt/check-runs/777");
   });
 
   it("never builds a pull request from a fork", async (ctx) => {
