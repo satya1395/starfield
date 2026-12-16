@@ -155,8 +155,8 @@ repository, `checks: write`.
      summary;
    - [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L362), with `couldNotStart`, both from the claim loop
      (bad spec, disconnected repository, token mint) and from the scheduler's launch give-up in
-     [`launchForQueued`](../../apps/api/src/scheduler/index.ts#L271);
-   - [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L161), as `failed`, so the conclusion is `failure`, not
+     [`launchForQueued`](../../apps/api/src/scheduler/index.ts#L276);
+   - [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L166), as `failed`, so the conclusion is `failure`, not
      `action_required`.
 
 ## State and data

@@ -92,7 +92,8 @@ async function enqueueDueJobs(now: Date) {
   }
 }
 
-async function enqueueJob(
+/** One job's turn in a tick: fire it if due. Exported for tests. */
+export async function enqueueJob(
   job: typeof schema.jobs.$inferSelect,
   project: typeof schema.projects.$inferSelect,
   now: Date,
@@ -112,8 +113,11 @@ async function enqueueJob(
     const runnable = !project.paused && !project.archived && !project.schedulerPaused;
     if (next.getTime() <= now.getTime()) {
       const following = dueAt(cron, now) ?? next;
+      // `lastScheduledAt` records a fire that tried to start a run. A fire skipped because the
+      // project is paused leaves it alone, so the run heartbeat (scripts/ops/run-heartbeat.sql)
+      // never expects a run from it; a fire refused for the trial (402 below) still counts.
       await saveNext({
-        lastScheduledAt: now,
+        ...(runnable ? { lastScheduledAt: now } : {}),
         nextRunAt: following,
         nextRunLabel: nextRunLabel(following, now),
       });

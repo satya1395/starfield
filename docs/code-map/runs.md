@@ -143,14 +143,14 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     only when the run recorded build results), [`recordRunUsage`](../../apps/api/src/lib/plan.ts#L199) and
     [`scheduleAlertEvaluation`](../../apps/api/src/alerts/evaluate.ts#L67) (after commit). Its other callers are
     [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L362) (with `couldNotStart`, and `durationMs: null` so
-    nothing is billed), [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L161) and the cancel of an unclaimed run
+    nothing is billed), [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L166) and the cancel of an unclaimed run
     in [`runs.ts`](../../apps/api/src/routes/runs.ts#L927).
 14. **Sweep.** [`tick`](../../apps/api/src/scheduler/index.ts#L69) (30 s, advisory lock) runs
-    [`sweepLostRuns`](../../apps/api/src/scheduler/index.ts#L145): a `running` run with `claimed_at` set and
+    [`sweepLostRuns`](../../apps/api/src/scheduler/index.ts#L150): a `running` run with `claimed_at` set and
     `heartbeat_at` older than [`LEASE_MS`](../../apps/api/src/scheduler/index.ts#L19) (2 min) is failed by
-    [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L161) (`Runner lost contact`, token cleared, then
-    `finalizeRun`: check, last builds, usage, alerts), never requeued. In ECS mode [`launchForQueued`](../../apps/api/src/scheduler/index.ts#L271)
-    relaunches for runs queued over a minute per [`launchDecision`](../../apps/api/src/scheduler/index.ts#L226): wait 3
+    [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L166) (`Runner lost contact`, token cleared, then
+    `finalizeRun`: check, last builds, usage, alerts), never requeued. In ECS mode [`launchForQueued`](../../apps/api/src/scheduler/index.ts#L276)
+    relaunches for runs queued over a minute per [`launchDecision`](../../apps/api/src/scheduler/index.ts#L231): wait 3
     min after a launch, at most 3 launches, then `failUnstartableRun` naming the adapter and dbt version nobody offered.
 15. **Read.** [`RunsPage`](../../apps/web/src/features/runs/RunsPage.tsx#L37) uses
     [`runsQuery`](../../apps/web/src/lib/api/queries.ts#L282) and

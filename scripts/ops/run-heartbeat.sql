@@ -8,9 +8,10 @@
 -- A service that is up and doing nothing is the failure this catches. It reads the scheduler's own
 -- record of each job rather than the job's cron text, so any schedule croner accepts is judged by
 -- when it really fires (`0 6 * * 0-6` and `0 6 * * *` alike):
---   - jobs.last_scheduled_at is when the scheduler last fired the job. A job fired in the last 26
---     hours must have a successful scheduled run in that window; a weekly job that last fired days
---     ago expects nothing yet.
+--   - jobs.last_scheduled_at is when the scheduler last fired the job to start a run (a fire
+--     skipped while the project was paused does not set it, so resuming raises no alarm). A job
+--     fired in the last 26 hours must have a successful scheduled run in that window; a weekly
+--     job that last fired days ago expects nothing yet.
 --   - jobs.next_run_at more than an hour in the past means the scheduler is not firing at all.
 -- Manual, CI and merge runs do not count: they would hide a scheduler that has stopped. Jobs in a
 -- paused or archived project are left out (the scheduler advances them but starts no run), and so
