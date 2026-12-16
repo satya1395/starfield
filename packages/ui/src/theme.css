@@ -1,0 +1,126 @@
+/* Tailwind v4 theme: maps tokens to utilities (bg-surface, text-fg-muted, border-border, rounded-md, …). */
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap");
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./tokens.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-inset: var(--surface-inset);
+  --color-surface-raised: var(--surface-raised);
+  --color-scrim: var(--overlay-scrim);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-fg-on-accent: var(--fg-on-accent);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-ring: var(--ring);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-border: var(--accent-border);
+  --color-ok: var(--ok);
+  --color-ok-fg: var(--ok-fg);
+  --color-ok-subtle: var(--ok-subtle);
+  --color-ok-border: var(--ok-border);
+  --color-warn: var(--warn);
+  --color-warn-fg: var(--warn-fg);
+  --color-warn-subtle: var(--warn-subtle);
+  --color-warn-border: var(--warn-border);
+  --color-err: var(--err);
+  --color-err-fg: var(--err-fg);
+  --color-err-subtle: var(--err-subtle);
+  --color-err-border: var(--err-border);
+  --color-neutral: var(--neutral);
+  --color-sidebar: var(--sidebar-bg);
+  --color-sidebar-fg: var(--sidebar-fg);
+  --color-sidebar-fg-strong: var(--sidebar-fg-strong);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-inset: var(--sidebar-inset);
+  --color-sidebar-pill: var(--sidebar-pill-bg);
+  --color-sidebar-pill-fg: var(--sidebar-pill-fg);
+  --color-sidebar-link: var(--sidebar-link);
+  --color-sidebar-avatar: var(--sidebar-avatar);
+  --color-console: var(--console-bg);
+  --color-console-fg: var(--console-fg);
+  --color-console-fg-strong: var(--console-fg-strong);
+  --color-console-muted: var(--console-muted);
+  --color-console-line-hover: var(--console-line-hover);
+  --color-console-err: var(--console-err-bg);
+  --color-console-hit: var(--console-hit-bg);
+  --color-console-gutter: var(--console-gutter);
+  --color-console-border: var(--console-border);
+  --color-console-err-fg: var(--console-err-fg);
+  --color-console-warn-fg: var(--console-warn-fg);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --text-2xs: var(--text-2xs);
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-base: var(--text-base);
+  --text-md: var(--text-md);
+  --text-lg: var(--text-lg);
+  --text-xl: var(--text-xl);
+  --text-2xl: var(--text-2xl);
+
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-btn: var(--radius-btn);
+  --radius-frame: var(--radius-frame);
+  --radius-pill: var(--radius-pill);
+
+  --shadow-card: var(--shadow-card);
+  --shadow-menu: var(--shadow-menu);
+  --shadow-popover: var(--shadow-popover);
+  --shadow-drawer: var(--shadow-drawer);
+  --shadow-modal: var(--shadow-modal);
+}
+
+@layer base {
+  /* Tailwind v4 resets buttons to cursor: default; every enabled control in the console is a
+     hand. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+  html {
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-base);
+    color: var(--fg);
+    background: var(--canvas);
+    -webkit-font-smoothing: antialiased;
+  }
+  * {
+    border-color: var(--border);
+  }
+  a {
+    color: var(--accent);
+  }
+  a:hover {
+    color: var(--accent-hover);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}

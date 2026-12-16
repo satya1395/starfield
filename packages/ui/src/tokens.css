@@ -1,0 +1,294 @@
+/* starfield design tokens — the single source of color, type, radius and control sizes.
+   Rule: components never use a raw color; they use these variables (via Tailwind's @theme). */
+
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --canvas: #f4f5f7;
+  --surface: #ffffff;
+  --surface-subtle: #fafbfc;
+  --surface-inset: #f0f2f5;
+  --surface-raised: #ffffff;
+  --overlay-scrim: rgba(14, 17, 22, 0.45);
+
+  /* text */
+  --fg: #12161f;
+  --fg-muted: #5b6472;
+  --fg-subtle: #6b7484; /* 4.6:1 on white: secondary text must still pass AA */
+  --fg-on-accent: #ffffff;
+
+  /* lines */
+  --border: #e3e6eb;
+  --border-subtle: #eef0f3;
+  --border-strong: #cfd4dc;
+
+  /* interaction */
+  --hover: #f8f9fb;
+  --selected: #f5f7fd;
+  --ring: #3b5bdb;
+
+  /* accent (one hue; tint is derived) */
+  --accent: #3b5bdb;
+  --accent-hover: #3450c4;
+  --accent-subtle: #eef1fc;
+  --accent-fg: #2f46b0;
+  --accent-border: #c9d2f5;
+
+  /* status — reserved, never reused as series colors */
+  --ok: #0ca30c;
+  --ok-fg: #176b17;
+  --ok-subtle: #e8f6e8;
+  --ok-border: #bfe3bf;
+  --warn: #fab219;
+  --warn-fg: #8a5a00;
+  --warn-subtle: #fff8e6;
+  --warn-border: #f3d9b6;
+  --err: #d03b3b;
+  --err-fg: #a32d2d;
+  --err-subtle: #fdecec;
+  --err-border: #f3c5c5;
+  --neutral: #8b93a1;
+
+  /* charts (sequential single hue + categorical slots, validated in the design pass) */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+  --chart-3: #1baf7a;
+  --chart-4: #eda100;
+  --chart-seq-100: #cde2fb;
+  --chart-seq-300: #6da7ec;
+  --chart-seq-500: #256abf;
+
+  /* sidebar (dark in both themes) */
+  --sidebar-bg: #0e1116;
+  --sidebar-fg: #c6ccd6;
+  --sidebar-fg-strong: #f2f4f7;
+  --sidebar-muted: #7b8494;
+  --sidebar-active: #1a1f28;
+  --sidebar-border: #1f2530;
+  --sidebar-inset: #12161d;
+  --sidebar-pill-bg: #3a2e12;
+  --sidebar-pill-fg: #f1c35b;
+  --sidebar-link: #9aa3f5;
+  --sidebar-avatar: #2b3342;
+
+  /* console (log viewer) */
+  --console-bg: #0e1116;
+  --console-fg: #c6ccd6;
+  --console-fg-strong: #e8ecf2;
+  --console-muted: #5b6472;
+  --console-line-hover: #161b23;
+  --console-err-bg: #2a1516;
+  --console-hit-bg: #131a12;
+  --console-gutter: #4b5361;
+  --console-border: #2a3140;
+  --console-err-fg: #f0716f;
+  --console-warn-fg: #e0a11a;
+
+  /* type */
+  --font-sans: "Instrument Sans", "Helvetica Neue", Arial, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --text-2xs: 10px;
+  /* 2026-09-13: the Guidelines' larger scale (14.5 body) was tried and reverted the same day —
+     it read as a different product. Body 13 stays; card titles use --text-md. */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 22px;
+  --leading-base: 20px;
+
+  /* radius (Guidelines · Geometry: card 12 · button 10 · nav and inputs 9; no app frame) */
+  --radius-xs: 4px;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 12px;
+  --radius-btn: 10px;
+  --radius-frame: 20px;
+  --radius-pill: 999px;
+
+  /* controls */
+  --control-sm: 26px;
+  --control-md: 28px;
+  --control-lg: 32px;
+  --sidebar-width: 252px;
+  --topbar-height: 48px;
+
+  /* elevation */
+  --shadow-card: 0 1px 2px rgba(16, 22, 31, 0.04);
+  --shadow-menu: 0 8px 24px rgba(16, 22, 31, 0.12);
+  --shadow-popover: 0 12px 32px rgba(16, 22, 31, 0.2);
+  --shadow-drawer: -12px 0 40px rgba(16, 22, 31, 0.18);
+  --shadow-modal: 0 24px 64px rgba(16, 22, 31, 0.3);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0b0d11;
+  --surface: #12161d;
+  --surface-subtle: #161b23;
+  --surface-inset: #1a1f28;
+  --surface-raised: #1a1f28;
+  --overlay-scrim: rgba(0, 0, 0, 0.6);
+  --fg: #e8ecf2;
+  --fg-muted: #aeb6c2;
+  --fg-subtle: #909aa9;
+  --border: #262c38;
+  --border-subtle: #1f2530;
+  --border-strong: #3a4250;
+  --hover: #171c25;
+  --selected: #1a2030;
+  --accent: #6d84f0;
+  --accent-hover: #8397f4;
+  --accent-subtle: #1a2140;
+  --accent-fg: #b9c5fb;
+  --accent-border: #2f3d78;
+  --ok-fg: #7bd47b;
+  --ok-subtle: #12261a;
+  --ok-border: #1f4a2a;
+  --warn-fg: #ffd27a;
+  --warn-subtle: #2b2210;
+  --warn-border: #5a4415;
+  --err-fg: #ff9a9a;
+  --err-subtle: #2c1516;
+  --err-border: #5a2a2c;
+}
+
+/* ------------------------------------------------------------------------------------------
+   Warm console palette (design language v1.0, Guidelines board). A second axis, orthogonal to
+   light/dark: `data-palette="warm"` on <html>. The console (log viewer) keeps its own dark ramp
+   in every palette, so the --console-* tokens are not redefined here. The primary action is
+   near-black ink ("one dark action per view"); links carry the info blue. Sidebar becomes a
+   light rail with a 3px ink bar, so the --sidebar-* group flips too. AA pairs from the board. */
+[data-palette="warm"] {
+  --canvas: #fbfaf7;
+  --surface: #ffffff;
+  --surface-subtle: #f7f6f1;
+  --surface-inset: #efede7;
+  --surface-raised: #ffffff;
+  --overlay-scrim: rgba(32, 31, 29, 0.45);
+
+  --fg: #201f1d;
+  --fg-muted: #454239;
+  --fg-subtle: #6d6a61;
+  --fg-on-accent: #fbfaf7;
+
+  --border: #e7e5de;
+  --border-subtle: #efede7;
+  --border-strong: #dedcd5;
+
+  --hover: #f7f6f1;
+  --selected: #e9e7e0;
+  --ring: #201f1d;
+
+  --accent: #201f1d;
+  --accent-hover: #302e2a;
+  --accent-subtle: #efede7;
+  --accent-fg: #2b64a8;
+  --accent-border: #dedcd5;
+
+  --ok: #1c8746;
+  --ok-fg: #1d7a40;
+  --ok-subtle: #e4f3e7;
+  --ok-border: #bfe0c8;
+  --warn: #d7a742;
+  --warn-fg: #91640b;
+  --warn-subtle: #f8efdc;
+  --warn-border: #eee0bd;
+  --err: #bb4b3c;
+  --err-fg: #b04738;
+  --err-subtle: #f7e6e2;
+  --err-border: #eed4cd;
+  --neutral: #a5a299;
+
+  --chart-seq-100: #a3d2b1;
+  --chart-seq-300: #7cc192;
+  --chart-seq-500: #4fab6e;
+
+  --sidebar-bg: #fbfaf7;
+  --sidebar-fg: #454239;
+  --sidebar-fg-strong: #201f1d;
+  --sidebar-muted: #75726c;
+  --sidebar-active: #e9e7e0;
+  --sidebar-border: #eae8e1;
+  --sidebar-inset: #ffffff;
+  --sidebar-pill-bg: #f8efdc;
+  --sidebar-pill-fg: #91640b;
+  --sidebar-link: #454239;
+  --sidebar-avatar: #d8d2c4;
+
+  --shadow-card: 0 1px 2px rgba(32, 31, 29, 0.04);
+  --shadow-menu: 0 8px 24px rgba(32, 31, 29, 0.1);
+  --shadow-popover: 0 12px 32px rgba(32, 31, 29, 0.16);
+  --shadow-drawer: -12px 0 40px rgba(32, 31, 29, 0.14);
+  --shadow-modal: 0 24px 64px rgba(32, 31, 29, 0.24);
+}
+
+[data-palette="warm"][data-theme="dark"] {
+  /* Claude desktop's dark, sampled from the app: #262624 ground, #1f1e1d rail, #30302e cards,
+     warm off-white ink, hairline borders at alpha. The primary action inverts to warm white. */
+  color-scheme: dark;
+  --canvas: #262624;
+  --surface: #30302e;
+  --surface-subtle: #2b2b29;
+  --surface-inset: #3a3937;
+  --surface-raised: #30302e;
+  --overlay-scrim: rgba(0, 0, 0, 0.6);
+
+  --fg: #eeece2;
+  --fg-muted: #c2bfb7;
+  --fg-subtle: #a09d95;
+  --fg-on-accent: #1f1e1d;
+
+  --border: rgba(255, 255, 255, 0.1);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --hover: rgba(255, 255, 255, 0.05);
+  --selected: #3a3937;
+  --ring: rgba(238, 236, 226, 0.4);
+
+  --accent: #eeece2;
+  --accent-hover: #e2dfd4;
+  --accent-subtle: #3a3937;
+  --accent-fg: #7eaeda;
+  --accent-border: rgba(255, 255, 255, 0.18);
+
+  --ok: #6fa859;
+  --ok-fg: #8fc27a;
+  --ok-subtle: #2a3527;
+  --ok-border: #3b5233;
+  --warn: #dabe4a;
+  --warn-fg: #e3c96a;
+  --warn-subtle: #3a3524;
+  --warn-border: #55492c;
+  --err: #dc8290;
+  --err-fg: #e59aa6;
+  --err-subtle: #403234;
+  --err-border: #5c4247;
+  --neutral: #6b6963;
+
+  --chart-seq-100: #4f7344;
+  --chart-seq-300: #6d9a5c;
+  --chart-seq-500: #8fc27a;
+
+  --sidebar-bg: #1f1e1d;
+  --sidebar-fg: #c2bfb7;
+  --sidebar-fg-strong: #eeece2;
+  --sidebar-muted: #8f8c84;
+  --sidebar-active: #30302e;
+  --sidebar-border: rgba(255, 255, 255, 0.07);
+  --sidebar-inset: #262624;
+  --sidebar-pill-bg: #3a3524;
+  --sidebar-pill-fg: #e3c96a;
+  --sidebar-link: #c2bfb7;
+  --sidebar-avatar: #3a3937;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.4);
+  --shadow-drawer: -12px 0 40px rgba(0, 0, 0, 0.4);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.48);
+}
