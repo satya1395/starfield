@@ -565,6 +565,43 @@ export const tests = pgTable(
   (t) => [uniqueIndex("tests_project_name_idx").on(t.projectId, t.name)],
 );
 
+/**
+ * The project's metric layer: one row per metric in dbt's semantic layer, from the manifest of the
+ * environments that record lineage (like `models`). A metric's health is never stored: it is read
+ * from the latest results of the models it is built on, per environment (`lib/metricLayer.ts`).
+ */
+export const metrics = pgTable(
+  "metrics",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: workspaceRef(),
+    projectId: projectRef(),
+    name: text("name").notNull(),
+    /** dbt's `unique_id` (`metric.pkg.name`). */
+    uniqueId: text("unique_id").notNull().default(""),
+    label: text("label").notNull().default(""),
+    description: text("description").notNull().default(""),
+    /** dbt's metric type: simple, ratio, derived, cumulative or conversion. */
+    type: text("type").notNull().default("simple"),
+    /** The definition in one line (`sum(amount)`, `gross_sales / orders_placed`). */
+    formula: text("formula").notNull().default(""),
+    /** The metric's own filter, as written in its YAML; "" when it has none. */
+    filter: text("filter").notNull().default(""),
+    timeDimension: text("time_dimension").notNull().default(""),
+    /** Dimensions it can be split by, from the semantic models it reads. */
+    dimensions: jsonb("dimensions").$type<string[]>().notNull().default([]),
+    /** `unique_id`s of the models it is built on, through its semantic models and input metrics. */
+    models: jsonb("models").$type<string[]>().notNull().default([]),
+    /** Names of the metrics it is computed from (ratio and derived metrics). */
+    inputs: jsonb("inputs").$type<string[]>().notNull().default([]),
+    owner: text("owner").notNull().default(""),
+    /** Repo-relative path of the YAML file that declares it. */
+    file: text("file").notNull().default(""),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("metrics_project_name_idx").on(t.projectId, t.name)],
+);
+
 export const sources = pgTable(
   "sources",
   {

@@ -192,7 +192,7 @@ Most depended-on files (change these carefully):
 
 ## apps/api
 
-50 source files in 8 folders. An arrow means "imports from"; the label is how many import statements.
+52 source files in 8 folders. An arrow means "imports from"; the label is how many import statements.
 
 ```mermaid
 flowchart LR
@@ -208,7 +208,7 @@ flowchart LR
   apps_api__root_ -->|1| apps_api_auth
   apps_api__root_ -->|1| apps_api_dev
   apps_api__root_ -->|2| apps_api_lib
-  apps_api__root_ -->|15| apps_api_routes
+  apps_api__root_ -->|16| apps_api_routes
   apps_api__root_ -->|1| apps_api_scheduler
   apps_api__root_ -->|1| apps_api_webhooks
   apps_api_alerts -->|3| apps_api__root_
@@ -217,13 +217,13 @@ flowchart LR
   apps_api_auth -->|2| apps_api_lib
   apps_api_dev -->|1| apps_api__root_
   apps_api_dev -->|1| apps_api_lib
-  apps_api_lib -->|16| apps_api__root_
+  apps_api_lib -->|17| apps_api__root_
   apps_api_lib -->|1| apps_api_alerts
   apps_api_lib -->|1| apps_api_auth
-  apps_api_routes -->|21| apps_api__root_
+  apps_api_routes -->|22| apps_api__root_
   apps_api_routes -->|1| apps_api_alerts
   apps_api_routes -->|1| apps_api_auth
-  apps_api_routes -->|79| apps_api_lib
+  apps_api_routes -->|84| apps_api_lib
   apps_api_routes -->|5| apps_api_scheduler
   apps_api_scheduler -->|2| apps_api__root_
   apps_api_scheduler -->|4| apps_api_lib
@@ -247,13 +247,13 @@ Most depended-on files (change these carefully):
 
 | File | Imported by |
 |---|---|
-| [src/db.ts](../../apps/api/src/db.ts) | 29 files |
+| [src/db.ts](../../apps/api/src/db.ts) | 31 files |
 | [src/env.ts](../../apps/api/src/env.ts) | 22 files |
-| [src/lib/openapi.ts](../../apps/api/src/lib/openapi.ts) | 17 files |
-| [src/lib/http.ts](../../apps/api/src/lib/http.ts) | 15 files |
+| [src/lib/openapi.ts](../../apps/api/src/lib/openapi.ts) | 18 files |
+| [src/lib/http.ts](../../apps/api/src/lib/http.ts) | 16 files |
+| [src/lib/context.ts](../../apps/api/src/lib/context.ts) | 14 files |
 | [src/lib/time.ts](../../apps/api/src/lib/time.ts) | 14 files |
-| [src/lib/context.ts](../../apps/api/src/lib/context.ts) | 13 files |
-| [src/routes/mappers.ts](../../apps/api/src/routes/mappers.ts) | 9 files |
+| [src/routes/mappers.ts](../../apps/api/src/routes/mappers.ts) | 10 files |
 | [src/lib/plan.ts](../../apps/api/src/lib/plan.ts) | 8 files |
 | [src/lib/github.ts](../../apps/api/src/lib/github.ts) | 6 files |
 | [src/lib/metrics.ts](../../apps/api/src/lib/metrics.ts) | 6 files |

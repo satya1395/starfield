@@ -1,0 +1,758 @@
+{
+  "metadata": {
+    "dbt_version": "1.12.8",
+    "generated_at": "2026-12-16T22:36:36.860003Z"
+  },
+  "metrics": {
+    "metric.acme_analytics.average_order": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "created_at": 1797460597.47054,
+      "depends_on": {
+        "macros": [],
+        "nodes": ["metric.acme_analytics.gross_sales", "metric.acme_analytics.orders_placed"]
+      },
+      "description": "Gross sales for each order.",
+      "filter": null,
+      "fqn": ["acme_analytics", "marts", "average_order"],
+      "group": null,
+      "label": "Average order",
+      "meta": {
+        "owner": "Data Platform"
+      },
+      "metadata": null,
+      "metrics": [],
+      "name": "average_order",
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "refs": [],
+      "resource_type": "metric",
+      "sources": [],
+      "tags": [],
+      "time_granularity": null,
+      "type": "ratio",
+      "type_params": {
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "denominator": {
+          "alias": null,
+          "filter": null,
+          "name": "orders_placed",
+          "offset_to_grain": null,
+          "offset_window": null
+        },
+        "expr": null,
+        "fill_nulls_with": null,
+        "grain_to_date": null,
+        "input_measures": [
+          {
+            "alias": null,
+            "fill_nulls_with": null,
+            "filter": null,
+            "join_to_timespine": false,
+            "name": "order_total"
+          },
+          {
+            "alias": null,
+            "fill_nulls_with": null,
+            "filter": null,
+            "join_to_timespine": false,
+            "name": "order_count"
+          }
+        ],
+        "is_private": null,
+        "join_to_timespine": false,
+        "measure": null,
+        "metric_aggregation_params": null,
+        "metrics": [],
+        "numerator": {
+          "alias": null,
+          "filter": null,
+          "name": "gross_sales",
+          "offset_to_grain": null,
+          "offset_window": null
+        },
+        "window": null
+      },
+      "unique_id": "metric.acme_analytics.average_order",
+      "unrendered_config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      }
+    },
+    "metric.acme_analytics.gross_sales": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "created_at": 1797460597.469138,
+      "depends_on": {
+        "macros": [],
+        "nodes": ["semantic_model.acme_analytics.orders"]
+      },
+      "description": "What customers paid, before refunds.",
+      "filter": null,
+      "fqn": ["acme_analytics", "marts", "gross_sales"],
+      "group": null,
+      "label": "Gross sales",
+      "meta": {
+        "owner": "Data Platform"
+      },
+      "metadata": null,
+      "metrics": [],
+      "name": "gross_sales",
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "refs": [],
+      "resource_type": "metric",
+      "sources": [],
+      "tags": [],
+      "time_granularity": null,
+      "type": "simple",
+      "type_params": {
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "denominator": null,
+        "expr": null,
+        "fill_nulls_with": null,
+        "grain_to_date": null,
+        "input_measures": [
+          {
+            "alias": null,
+            "fill_nulls_with": null,
+            "filter": null,
+            "join_to_timespine": false,
+            "name": "order_total"
+          }
+        ],
+        "is_private": null,
+        "join_to_timespine": false,
+        "measure": {
+          "alias": null,
+          "fill_nulls_with": null,
+          "filter": null,
+          "join_to_timespine": false,
+          "name": "order_total"
+        },
+        "metric_aggregation_params": null,
+        "metrics": [],
+        "numerator": null,
+        "window": null
+      },
+      "unique_id": "metric.acme_analytics.gross_sales",
+      "unrendered_config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      }
+    },
+    "metric.acme_analytics.net_sales": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {
+          "owner": "Finance"
+        }
+      },
+      "created_at": 1797460597.4714088,
+      "depends_on": {
+        "macros": [],
+        "nodes": ["metric.acme_analytics.gross_sales", "metric.acme_analytics.returned_sales"]
+      },
+      "description": "Gross sales minus returned sales.",
+      "filter": null,
+      "fqn": ["acme_analytics", "marts", "net_sales"],
+      "group": null,
+      "label": "Net sales",
+      "meta": {
+        "owner": "Finance"
+      },
+      "metadata": null,
+      "metrics": [],
+      "name": "net_sales",
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "refs": [],
+      "resource_type": "metric",
+      "sources": [],
+      "tags": [],
+      "time_granularity": null,
+      "type": "derived",
+      "type_params": {
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "denominator": null,
+        "expr": "gross_sales - returned_sales",
+        "fill_nulls_with": null,
+        "grain_to_date": null,
+        "input_measures": [
+          {
+            "alias": null,
+            "fill_nulls_with": null,
+            "filter": null,
+            "join_to_timespine": false,
+            "name": "order_total"
+          }
+        ],
+        "is_private": null,
+        "join_to_timespine": false,
+        "measure": null,
+        "metric_aggregation_params": null,
+        "metrics": [
+          {
+            "alias": null,
+            "filter": null,
+            "name": "gross_sales",
+            "offset_to_grain": null,
+            "offset_window": null
+          },
+          {
+            "alias": null,
+            "filter": null,
+            "name": "returned_sales",
+            "offset_to_grain": null,
+            "offset_window": null
+          }
+        ],
+        "numerator": null,
+        "window": null
+      },
+      "unique_id": "metric.acme_analytics.net_sales",
+      "unrendered_config": {
+        "meta": {
+          "owner": "Finance"
+        }
+      }
+    },
+    "metric.acme_analytics.new_customers": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {
+          "owner": "Growth"
+        }
+      },
+      "created_at": 1797460597.471806,
+      "depends_on": {
+        "macros": [],
+        "nodes": ["semantic_model.acme_analytics.customers"]
+      },
+      "description": "Customers placing their first order.",
+      "filter": null,
+      "fqn": ["acme_analytics", "marts", "new_customers"],
+      "group": null,
+      "label": "New customers",
+      "meta": {
+        "owner": "Growth"
+      },
+      "metadata": null,
+      "metrics": [],
+      "name": "new_customers",
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "refs": [],
+      "resource_type": "metric",
+      "sources": [],
+      "tags": [],
+      "time_granularity": null,
+      "type": "simple",
+      "type_params": {
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "denominator": null,
+        "expr": null,
+        "fill_nulls_with": null,
+        "grain_to_date": null,
+        "input_measures": [
+          {
+            "alias": null,
+            "fill_nulls_with": null,
+            "filter": null,
+            "join_to_timespine": false,
+            "name": "customer_count"
+          }
+        ],
+        "is_private": null,
+        "join_to_timespine": false,
+        "measure": {
+          "alias": null,
+          "fill_nulls_with": null,
+          "filter": null,
+          "join_to_timespine": false,
+          "name": "customer_count"
+        },
+        "metric_aggregation_params": null,
+        "metrics": [],
+        "numerator": null,
+        "window": null
+      },
+      "unique_id": "metric.acme_analytics.new_customers",
+      "unrendered_config": {
+        "meta": {
+          "owner": "Growth"
+        }
+      }
+    },
+    "metric.acme_analytics.orders_placed": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "created_at": 1797460597.469585,
+      "depends_on": {
+        "macros": [],
+        "nodes": ["semantic_model.acme_analytics.orders"]
+      },
+      "description": "Orders customers placed.",
+      "filter": null,
+      "fqn": ["acme_analytics", "marts", "orders_placed"],
+      "group": null,
+      "label": "Orders placed",
+      "meta": {
+        "owner": "Data Platform"
+      },
+      "metadata": null,
+      "metrics": [],
+      "name": "orders_placed",
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "refs": [],
+      "resource_type": "metric",
+      "sources": [],
+      "tags": [],
+      "time_granularity": null,
+      "type": "simple",
+      "type_params": {
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "denominator": null,
+        "expr": null,
+        "fill_nulls_with": null,
+        "grain_to_date": null,
+        "input_measures": [
+          {
+            "alias": null,
+            "fill_nulls_with": null,
+            "filter": null,
+            "join_to_timespine": false,
+            "name": "order_count"
+          }
+        ],
+        "is_private": null,
+        "join_to_timespine": false,
+        "measure": {
+          "alias": null,
+          "fill_nulls_with": null,
+          "filter": null,
+          "join_to_timespine": false,
+          "name": "order_count"
+        },
+        "metric_aggregation_params": null,
+        "metrics": [],
+        "numerator": null,
+        "window": null
+      },
+      "unique_id": "metric.acme_analytics.orders_placed",
+      "unrendered_config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      }
+    },
+    "metric.acme_analytics.returned_sales": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "created_at": 1797460597.470818,
+      "depends_on": {
+        "macros": [],
+        "nodes": ["semantic_model.acme_analytics.orders"]
+      },
+      "description": "Sales on orders that were returned.",
+      "filter": {
+        "where_filters": [
+          {
+            "where_sql_template": "{{ Dimension('order__status') }} = 'returned'"
+          }
+        ]
+      },
+      "fqn": ["acme_analytics", "marts", "returned_sales"],
+      "group": null,
+      "label": "Returned sales",
+      "meta": {
+        "owner": "Data Platform"
+      },
+      "metadata": null,
+      "metrics": [],
+      "name": "returned_sales",
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "refs": [],
+      "resource_type": "metric",
+      "sources": [],
+      "tags": [],
+      "time_granularity": null,
+      "type": "simple",
+      "type_params": {
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "denominator": null,
+        "expr": null,
+        "fill_nulls_with": null,
+        "grain_to_date": null,
+        "input_measures": [
+          {
+            "alias": null,
+            "fill_nulls_with": null,
+            "filter": null,
+            "join_to_timespine": false,
+            "name": "order_total"
+          }
+        ],
+        "is_private": null,
+        "join_to_timespine": false,
+        "measure": {
+          "alias": null,
+          "fill_nulls_with": null,
+          "filter": null,
+          "join_to_timespine": false,
+          "name": "order_total"
+        },
+        "metric_aggregation_params": null,
+        "metrics": [],
+        "numerator": null,
+        "window": null
+      },
+      "unique_id": "metric.acme_analytics.returned_sales",
+      "unrendered_config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      }
+    }
+  },
+  "nodes": {
+    "model.acme_analytics.customers": {
+      "config": {
+        "materialized": "table"
+      },
+      "depends_on": {
+        "nodes": ["model.acme_analytics.stg_customers", "model.acme_analytics.orders"]
+      },
+      "description": "",
+      "name": "customers",
+      "original_file_path": "models/marts/customers.sql",
+      "resource_type": "model",
+      "schema": "main"
+    },
+    "model.acme_analytics.metricflow_time_spine": {
+      "config": {
+        "materialized": "table"
+      },
+      "depends_on": {
+        "nodes": []
+      },
+      "description": "One row per day, for the semantic layer.",
+      "name": "metricflow_time_spine",
+      "original_file_path": "models/marts/metricflow_time_spine.sql",
+      "resource_type": "model",
+      "schema": "main"
+    },
+    "model.acme_analytics.orders": {
+      "config": {
+        "materialized": "table"
+      },
+      "depends_on": {
+        "nodes": ["model.acme_analytics.stg_orders", "model.acme_analytics.stg_payments"]
+      },
+      "description": "One row per order with the payment total.",
+      "name": "orders",
+      "original_file_path": "models/marts/orders.sql",
+      "resource_type": "model",
+      "schema": "main"
+    },
+    "model.acme_analytics.stg_customers": {
+      "config": {
+        "materialized": "view"
+      },
+      "depends_on": {
+        "nodes": ["seed.acme_analytics.raw_customers"]
+      },
+      "description": "",
+      "name": "stg_customers",
+      "original_file_path": "models/staging/stg_customers.sql",
+      "resource_type": "model",
+      "schema": "main"
+    },
+    "model.acme_analytics.stg_orders": {
+      "config": {
+        "materialized": "view"
+      },
+      "depends_on": {
+        "nodes": ["seed.acme_analytics.raw_orders"]
+      },
+      "description": "",
+      "name": "stg_orders",
+      "original_file_path": "models/staging/stg_orders.sql",
+      "resource_type": "model",
+      "schema": "main"
+    },
+    "model.acme_analytics.stg_payments": {
+      "config": {
+        "materialized": "view"
+      },
+      "depends_on": {
+        "nodes": ["source.acme_analytics.stripe.payments"]
+      },
+      "description": "",
+      "name": "stg_payments",
+      "original_file_path": "models/staging/stg_payments.sql",
+      "resource_type": "model",
+      "schema": "main"
+    }
+  },
+  "semantic_models": {
+    "semantic_model.acme_analytics.customers": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {}
+      },
+      "created_at": 1797460597.4896152,
+      "defaults": {
+        "agg_time_dimension": "first_order"
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.customers"]
+      },
+      "description": "Customers and their first order.",
+      "dimensions": [
+        {
+          "config": {
+            "meta": {}
+          },
+          "datatype": null,
+          "description": null,
+          "expr": null,
+          "is_partition": false,
+          "label": null,
+          "metadata": null,
+          "name": "first_order",
+          "type": "time",
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          }
+        }
+      ],
+      "entities": [
+        {
+          "config": {
+            "meta": {}
+          },
+          "description": null,
+          "expr": "customer_id",
+          "label": null,
+          "name": "customer",
+          "role": null,
+          "type": "primary"
+        }
+      ],
+      "fqn": ["acme_analytics", "marts", "customers"],
+      "group": null,
+      "label": null,
+      "measures": [
+        {
+          "agg": "count_distinct",
+          "agg_params": null,
+          "agg_time_dimension": null,
+          "config": {
+            "meta": {}
+          },
+          "create_metric": false,
+          "description": null,
+          "expr": "customer_id",
+          "label": null,
+          "name": "customer_count",
+          "non_additive_dimension": null
+        }
+      ],
+      "metadata": null,
+      "model": "ref('customers')",
+      "name": "customers",
+      "node_relation": {
+        "alias": "customers",
+        "database": "acme",
+        "relation_name": "\"acme\".\"main\".\"customers\"",
+        "schema_name": "main"
+      },
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "primary_entity": null,
+      "refs": [
+        {
+          "name": "customers",
+          "package": null,
+          "version": null
+        }
+      ],
+      "resource_type": "semantic_model",
+      "unique_id": "semantic_model.acme_analytics.customers",
+      "unrendered_config": {}
+    },
+    "semantic_model.acme_analytics.orders": {
+      "config": {
+        "enabled": true,
+        "group": null,
+        "meta": {}
+      },
+      "created_at": 1797460597.488957,
+      "defaults": {
+        "agg_time_dimension": "order_date"
+      },
+      "depends_on": {
+        "macros": [],
+        "nodes": ["model.acme_analytics.orders"]
+      },
+      "description": "Orders and what was paid for them.",
+      "dimensions": [
+        {
+          "config": {
+            "meta": {}
+          },
+          "datatype": null,
+          "description": null,
+          "expr": null,
+          "is_partition": false,
+          "label": null,
+          "metadata": null,
+          "name": "order_date",
+          "type": "time",
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          }
+        },
+        {
+          "config": {
+            "meta": {}
+          },
+          "datatype": null,
+          "description": null,
+          "expr": null,
+          "is_partition": false,
+          "label": null,
+          "metadata": null,
+          "name": "status",
+          "type": "categorical",
+          "type_params": null
+        }
+      ],
+      "entities": [
+        {
+          "config": {
+            "meta": {}
+          },
+          "description": null,
+          "expr": "order_id",
+          "label": null,
+          "name": "order",
+          "role": null,
+          "type": "primary"
+        },
+        {
+          "config": {
+            "meta": {}
+          },
+          "description": null,
+          "expr": "customer_id",
+          "label": null,
+          "name": "customer",
+          "role": null,
+          "type": "foreign"
+        }
+      ],
+      "fqn": ["acme_analytics", "marts", "orders"],
+      "group": null,
+      "label": null,
+      "measures": [
+        {
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": null,
+          "config": {
+            "meta": {}
+          },
+          "create_metric": false,
+          "description": null,
+          "expr": "amount",
+          "label": null,
+          "name": "order_total",
+          "non_additive_dimension": null
+        },
+        {
+          "agg": "count",
+          "agg_params": null,
+          "agg_time_dimension": null,
+          "config": {
+            "meta": {}
+          },
+          "create_metric": false,
+          "description": null,
+          "expr": "order_id",
+          "label": null,
+          "name": "order_count",
+          "non_additive_dimension": null
+        }
+      ],
+      "metadata": null,
+      "model": "ref('orders')",
+      "name": "orders",
+      "node_relation": {
+        "alias": "orders",
+        "database": "acme",
+        "relation_name": "\"acme\".\"main\".\"orders\"",
+        "schema_name": "main"
+      },
+      "original_file_path": "models/marts/metrics.yml",
+      "package_name": "acme_analytics",
+      "path": "marts/metrics.yml",
+      "primary_entity": null,
+      "refs": [
+        {
+          "name": "orders",
+          "package": null,
+          "version": null
+        }
+      ],
+      "resource_type": "semantic_model",
+      "unique_id": "semantic_model.acme_analytics.orders",
+      "unrendered_config": {}
+    }
+  },
+  "sources": {}
+}

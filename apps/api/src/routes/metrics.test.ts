@@ -1,0 +1,343 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { type MetricDetail, type MetricList, RUNNER_PROTOCOL_CURRENT } from "@starfield/contracts";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../app";
+import { getSystemDb, schema } from "../db";
+
+/**
+ * Metrics against TEST_DATABASE_URL, in a workspace of their own. The example project's manifest
+ * is uploaded the way a runner uploads it, two production builds are recorded through the runner's
+ * results route, and the list and detail are read back:
+ *
+ * - run 1 builds everything;
+ * - run 2 builds `orders`, but an error-level test on it fails, so `customers` (which reads
+ *   `orders`) is skipped. Metrics on `orders` are failed_test; `new_customers`, on `customers`,
+ *   is old_data and still true up to run 1.
+ */
+const WS = "metrics-test";
+const OWNER = "metrics+owner@acme.com";
+const app = createApp();
+const jar: string[] = [];
+let reachable = false;
+let ids = { workspace: "", project: "", prod: "", job: "" };
+const base = `/api/workspaces/${WS}/projects/shop`;
+const fixture = readFileSync(
+  resolve(__dirname, "../lib/__fixtures__/manifest.metrics.json"),
+  "utf8",
+);
+
+const call = async (path: string, init: { method?: string; body?: unknown } = {}) => {
+  const res = await app.request(path, {
+    method: init.method ?? "GET",
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    headers: {
+      cookie: jar.join("; "),
+      ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
+    },
+  });
+  const set = res.headers.get("set-cookie");
+  if (set) jar.push(set.split(";")[0] as string);
+  return res;
+};
+
+/** A claimed production run, and a caller that speaks to the runner routes with its token. */
+async function heldRun(number: number) {
+  const token = randomBytes(24).toString("hex");
+  const [run] = await getSystemDb()
+    .insert(schema.runs)
+    .values({
+      workspaceId: ids.workspace,
+      projectId: ids.project,
+      number,
+      jobId: ids.job,
+      jobName: "Nightly",
+      environmentId: ids.prod,
+      status: "running",
+      kind: "manual",
+      trigger: "Manual · metrics test",
+      commands: ["dbt build"],
+      result: "",
+      claimedAt: new Date(),
+      startedAt: new Date(),
+      runnerTokenHash: createHash("sha256").update(token).digest("hex"),
+      runnerTokenExpiresAt: new Date(Date.now() + 3_600_000),
+    })
+    .returning();
+  if (!run) throw new Error("could not create a run");
+  return (path: string, body: string) =>
+    app.request(`/api/runner/runs/${run.id}${path}`, {
+      method: "POST",
+      body,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-runner-protocol": String(RUNNER_PROTOCOL_CURRENT),
+        "content-type": "application/json",
+      },
+    });
+}
+
+const result = (type: string, name: string, status: string, failures: number | null = null) => ({
+  uniqueId: `${type}.acme_analytics.${name}`,
+  type,
+  name,
+  status,
+  executionMs: 10,
+  rows: null,
+  failures,
+  message: status === "error" ? "Database Error\n  boom" : "",
+});
+const MODELS = ["stg_customers", "stg_orders", "stg_payments", "orders", "customers"];
+
+beforeAll(async () => {
+  try {
+    await getSystemDb().execute("select 1");
+    reachable = true;
+  } catch (e) {
+    if (process.env.TEST_DATABASE_URL) throw e;
+    return;
+  }
+  const db = getSystemDb();
+  await db.delete(schema.workspaces).where(eq(schema.workspaces.slug, WS));
+  await db
+    .insert(schema.users)
+    .values({ email: OWNER, name: "Metrics Owner" })
+    .onConflictDoNothing();
+  const login = await call("/api/auth/dev-login", { method: "POST", body: { email: OWNER } });
+  if (login.status !== 200) throw new Error(`dev-login failed: ${login.status}`);
+  const made = await call("/api/workspaces", {
+    method: "POST",
+    body: { name: "Metrics test", slug: WS, timezone: "UTC", joinPolicy: "invite" },
+  });
+  if (made.status !== 201) throw new Error(`could not create ${WS}: ${made.status}`);
+  const [ws] = await db.select().from(schema.workspaces).where(eq(schema.workspaces.slug, WS));
+  const workspaceId = ws?.id as string;
+  const [project] = await db
+    .insert(schema.projects)
+    .values({
+      workspaceId,
+      slug: "shop",
+      name: "Shop",
+      repoFullName: "acme/shop",
+      ownerTeam: "Data",
+    })
+    .returning();
+  const [conn] = await db
+    .insert(schema.connections)
+    .values({
+      workspaceId,
+      slug: "duckdb",
+      name: "DuckDB",
+      type: "Postgres",
+      account: "acme",
+      authMethod: "password",
+    })
+    .returning();
+  const env = (slug: string, name: string, kind: "production" | "staging") => ({
+    workspaceId,
+    projectId: project?.id as string,
+    connectionId: conn?.id as string,
+    slug,
+    name,
+    kind,
+    schema: "analytics",
+  });
+  const [prod] = await db
+    .insert(schema.environments)
+    .values([env("prod", "Production", "production"), env("staging", "Staging", "staging")])
+    .returning();
+  const [job] = await db
+    .insert(schema.jobs)
+    .values({
+      workspaceId,
+      projectId: project?.id as string,
+      environmentId: prod?.id as string,
+      slug: "nightly",
+      name: "Nightly",
+      commands: ["dbt build"],
+      trigger: "daily",
+      enabled: false,
+    })
+    .returning();
+  ids = {
+    workspace: workspaceId,
+    project: project?.id as string,
+    prod: prod?.id as string,
+    job: job?.id as string,
+  };
+
+  const first = await heldRun(1);
+  const ok1 = await first(
+    "/results",
+    JSON.stringify({
+      step: 1,
+      nodes: [
+        ...MODELS.map((m) => result("model", m, "success")),
+        result("test", "not_null_orders_amount", "pass", 0),
+      ],
+    }),
+  );
+  if (ok1.status !== 200) throw new Error(`results 1: ${ok1.status}`);
+  const upload = await first("/artifacts/manifest.json", fixture);
+  if (upload.status !== 200) throw new Error(`manifest: ${upload.status}`);
+  // The test exists now; say which model it checks, as a manifest with tests would.
+  await db
+    .update(schema.tests)
+    .set({ model: "orders" })
+    .where(eq(schema.tests.name, "not_null_orders_amount"));
+
+  const second = await heldRun(2);
+  const ok2 = await second(
+    "/results",
+    JSON.stringify({
+      step: 1,
+      nodes: [
+        ...["stg_customers", "stg_orders", "stg_payments", "orders"].map((m) =>
+          result("model", m, "success"),
+        ),
+        result("test", "not_null_orders_amount", "fail", 214),
+        result("model", "customers", "skipped"),
+      ],
+    }),
+  );
+  if (ok2.status !== 200) throw new Error(`results 2: ${ok2.status}`);
+});
+
+afterAll(async () => {
+  if (!reachable) return;
+  await getSystemDb().delete(schema.workspaces).where(eq(schema.workspaces.slug, WS));
+  await getSystemDb().delete(schema.users).where(eq(schema.users.email, OWNER));
+});
+
+describe("metrics", () => {
+  it("stores the metrics of an uploaded manifest", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const rows = await getSystemDb()
+      .select({ name: schema.metrics.name, formula: schema.metrics.formula })
+      .from(schema.metrics)
+      .where(eq(schema.metrics.projectId, ids.project));
+    expect(rows.map((r) => r.name).sort()).toEqual([
+      "average_order",
+      "gross_sales",
+      "net_sales",
+      "new_customers",
+      "orders_placed",
+      "returned_sales",
+    ]);
+  });
+
+  it("lists metrics worst first with their health", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const res = await call(`${base}/metrics?env=prod`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as MetricList;
+    expect(body.environment).toEqual({ slug: "prod", name: "Production" });
+    expect(body.counts).toEqual({
+      broken: 0,
+      old_data: 1,
+      failed_test: 5,
+      test_warning: 0,
+      healthy: 0,
+    });
+    expect(body.metrics.map((m) => [m.name, m.health.state])).toEqual([
+      ["new_customers", "old_data"],
+      ["average_order", "failed_test"],
+      ["gross_sales", "failed_test"],
+      ["net_sales", "failed_test"],
+      ["orders_placed", "failed_test"],
+      ["returned_sales", "failed_test"],
+    ]);
+    const gross = body.metrics.find((m) => m.name === "gross_sales");
+    expect(gross).toEqual(
+      expect.objectContaining({
+        label: "Gross sales",
+        models: ["orders"],
+        health: {
+          state: "failed_test",
+          reason: "not_null_orders_amount failed on 214 rows.",
+          lastBuild: expect.objectContaining({ id: "run_2", number: 2 }),
+          trueUpTo: null,
+        },
+      }),
+    );
+  });
+
+  it("shows a metric's definition, why it is old and its lineage", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const res = await call(`${base}/metrics/new_customers`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as MetricDetail;
+    expect(body).toEqual(
+      expect.objectContaining({
+        formula: "count(distinct customer_id)",
+        timeDimension: "first_order",
+        owner: "Growth",
+        file: "models/marts/metrics.yml",
+        models: ["customers"],
+      }),
+    );
+    expect(body.health).toEqual({
+      state: "old_data",
+      reason: "not_null_orders_amount failed on 214 rows.",
+      lastBuild: expect.objectContaining({ number: 2 }),
+      trueUpTo: expect.objectContaining({ id: "run_1", number: 1 }),
+    });
+    expect(body.lineage.map((s) => [s.name, s.status])).toEqual([
+      ["stg_customers", "ok"],
+      ["stg_orders", "ok"],
+      ["stg_payments", "ok"],
+      ["orders", "ok"],
+      ["customers", "skipped"],
+    ]);
+    expect(body.lineage.find((s) => s.name === "orders")?.problems).toEqual([
+      { test: "not_null_orders_amount", status: "fail", rows: 214 },
+    ]);
+  });
+
+  it("works out health per environment", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const body = (await (await call(`${base}/metrics?env=staging`)).json()) as MetricList;
+    expect(body.counts.broken).toBe(6);
+    expect(body.metrics[0]?.health.reason).toMatch(/has never built successfully in Staging\.$/);
+  });
+
+  it("keeps a failed test that shares its name with a model rebuilt after it", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    // A singular test may be called after the model it checks. Run 3 fails it; run 4 rebuilds the
+    // model with `dbt run`, which runs no tests. The failure still stands.
+    const third = await heldRun(3);
+    expect(
+      (
+        await third(
+          "/results",
+          JSON.stringify({ step: 1, nodes: [result("test", "stg_payments", "fail", 3)] }),
+        )
+      ).status,
+    ).toBe(200);
+    await getSystemDb()
+      .update(schema.tests)
+      .set({ model: "stg_payments" })
+      .where(eq(schema.tests.name, "stg_payments"));
+    const fourth = await heldRun(4);
+    expect(
+      (
+        await fourth(
+          "/results",
+          JSON.stringify({ step: 1, nodes: [result("model", "stg_payments", "success")] }),
+        )
+      ).status,
+    ).toBe(200);
+    const body = (await (await call(`${base}/metrics/gross_sales`)).json()) as MetricDetail;
+    const step = body.lineage.find((s) => s.name === "stg_payments");
+    expect(step?.status).toBe("ok");
+    expect(step?.problems).toEqual([{ test: "stg_payments", status: "fail", rows: 3 }]);
+  });
+
+  it("answers 404 for a metric or an environment that does not exist", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    expect((await call(`${base}/metrics/nope`)).status).toBe(404);
+    expect((await call(`${base}/metrics?env=nope`)).status).toBe(404);
+  });
+});

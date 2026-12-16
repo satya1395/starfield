@@ -940,6 +940,94 @@ export const ModelSql = z.object({
 export type ModelSql = z.infer<typeof ModelSql>;
 
 // ---------------------------------------------------------------------------
+// Metrics
+//
+// The project's metric layer, read from dbt's semantic layer in the manifest. A metric's health
+// comes from the latest results, in the scoped environment, of the models it is built on and the
+// models upstream of them. The worst state counts: broken, old_data, failed_test, test_warning,
+// healthy.
+// ---------------------------------------------------------------------------
+
+export const MetricHealthState = z.enum([
+  "healthy",
+  "test_warning",
+  "failed_test",
+  "old_data",
+  "broken",
+]);
+export type MetricHealthState = z.infer<typeof MetricHealthState>;
+
+/** A run, and when a node in it was built (`at`, ISO). */
+export const MetricRunRef = z.object({
+  id: z.string(),
+  number: z.number().int(),
+  at: z.string(),
+});
+export type MetricRunRef = z.infer<typeof MetricRunRef>;
+
+export const MetricHealth = z.object({
+  state: MetricHealthState,
+  /** Why it is not healthy, in one sentence; null when healthy. */
+  reason: z.string().nullable(),
+  /** The newest run that built the models the metric is built on. */
+  lastBuild: MetricRunRef.nullable(),
+  /** For old_data: the build the metric is still true up to. Null in every other state. */
+  trueUpTo: MetricRunRef.nullable(),
+});
+export type MetricHealth = z.infer<typeof MetricHealth>;
+
+export const MetricSummary = z.object({
+  name: z.string(),
+  label: z.string(),
+  description: z.string(),
+  /** dbt's metric type: simple, ratio, derived, cumulative or conversion. */
+  type: z.string(),
+  /** Names of the models it is built on. */
+  models: z.array(z.string()),
+  health: MetricHealth,
+});
+export type MetricSummary = z.infer<typeof MetricSummary>;
+
+export const MetricList = z.object({
+  environment: z.object({ slug: z.string(), name: z.string() }),
+  /** The newest finished run in the environment. */
+  lastRun: z.object({ id: z.string(), number: z.number().int() }).nullable(),
+  counts: z.record(MetricHealthState, z.number().int()),
+  /** Worst first, then by name. */
+  metrics: z.array(MetricSummary),
+});
+export type MetricList = z.infer<typeof MetricList>;
+
+/** One step from a source to the metric, with what its latest build and tests did. */
+export const MetricLineageStep = z.object({
+  name: z.string(),
+  kind: NodeKind,
+  materialization: z.string(),
+  status: NodeStatus,
+  /** When its latest result was recorded (ISO); null if it never ran in this environment. */
+  at: z.string().nullable(),
+  tests: NodeTests,
+  /** Failing or warning tests on it, with the rows they flagged. */
+  problems: z.array(z.object({ test: z.string(), status: NodeStatus, rows: z.number().int() })),
+});
+export type MetricLineageStep = z.infer<typeof MetricLineageStep>;
+
+export const MetricDetail = MetricSummary.extend({
+  formula: z.string(),
+  filter: z.string(),
+  timeDimension: z.string(),
+  dimensions: z.array(z.string()),
+  /** Metrics it is computed from (ratio and derived metrics). */
+  inputs: z.array(z.string()),
+  owner: z.string(),
+  file: z.string(),
+  environment: z.object({ slug: z.string(), name: z.string() }),
+  /** Sources first, the models it is built on last. */
+  lineage: z.array(MetricLineageStep),
+});
+export type MetricDetail = z.infer<typeof MetricDetail>;
+
+// ---------------------------------------------------------------------------
 // Jobs
 // ---------------------------------------------------------------------------
 

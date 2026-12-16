@@ -2,7 +2,7 @@
 
 _Generated from `packages/db/src/schema.ts` by `pnpm docs:gen`. Do not edit by hand._
 
-36 tables. Row-level security policies live in the migrations under `packages/db/drizzle/`, not here; see [docs/SECURITY.md](../SECURITY.md) and [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
+37 tables. Row-level security policies live in the migrations under `packages/db/drizzle/`, not here; see [docs/SECURITY.md](../SECURITY.md) and [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
 
 ## Relationships
 
@@ -93,6 +93,11 @@ erDiagram
     uuid id PK
     uuid workspace_id FK
     uuid user_id FK
+  }
+  metrics {
+    uuid id PK
+    uuid workspace_id FK
+    uuid project_id FK
   }
   models {
     uuid id PK
@@ -201,6 +206,7 @@ erDiagram
   projects ||--|{ jobs : project_id
   environments ||--|{ jobs : environment_id
   users ||--|{ memberships : user_id
+  projects ||--|{ metrics : project_id
   projects ||--|{ models : project_id
   runs ||--o{ models : last_built_run_id
   users ||--o{ notifications : user_id
@@ -546,6 +552,31 @@ Unique: jobs_project_slug_idx
 | updated_at | timestamp with time zone |  | yes |  |
 
 Unique: memberships_workspace_user_idx
+
+### metrics
+
+| Column | Type | Null | Default | References |
+|---|---|---|---|---|
+| id | uuid |  | PK |  |
+| workspace_id | uuid |  |  | workspaces.id (on delete cascade) |
+| project_id | uuid |  |  | projects.id (on delete cascade) |
+| name | text |  |  |  |
+| unique_id | text |  | `` |  |
+| label | text |  | `` |  |
+| description | text |  | `` |  |
+| type | text |  | `simple` |  |
+| formula | text |  | `` |  |
+| filter | text |  | `` |  |
+| time_dimension | text |  | `` |  |
+| dimensions | jsonb |  | yes |  |
+| models | jsonb |  | yes |  |
+| inputs | jsonb |  | yes |  |
+| owner | text |  | `` |  |
+| file | text |  | `` |  |
+| created_at | timestamp with time zone |  | yes |  |
+| updated_at | timestamp with time zone |  | yes |  |
+
+Unique: metrics_project_name_idx
 
 ### models
 

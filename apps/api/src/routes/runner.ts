@@ -27,6 +27,7 @@ import { finalizeRun } from "../lib/finalizeRun";
 import { cloneToken } from "../lib/github";
 import { badRequest, notFound, unauthorized, upgradeRequired } from "../lib/http";
 import { ingestManifest, type ParsedManifest, parseManifest } from "../lib/manifest";
+import { ingestMetrics, parseMetrics } from "../lib/metricLayer";
 import { metric } from "../lib/metrics";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { waitsForPullRequest } from "../lib/runQueue";
@@ -296,6 +297,19 @@ async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
       console.log(
         `[runner] run ${run.number}: ${name} → ${result.upserted} nodes (${result.removed} removed), dbt ${parsed.dbtVersion || "?"}`,
       );
+      // Metrics are in the manifest alone; a catalog that follows it changes none of them.
+      if (name === "manifest.json") {
+        const metrics = await ingestMetrics({
+          workspaceId: run.workspaceId,
+          projectId: run.projectId,
+          metrics: parseMetrics(manifest),
+          authoritative: environment.authoritative,
+        });
+        if (metrics.upserted || metrics.removed)
+          console.log(
+            `[runner] run ${run.number}: ${metrics.upserted} metrics (${metrics.removed} removed)`,
+          );
+      }
     });
   } catch (e) {
     console.error(`[runner] run ${run.number}: ${name} could not be ingested:`, e);

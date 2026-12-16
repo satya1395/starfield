@@ -8,6 +8,7 @@ import { firstRunRoutes } from "./routes/firstRun";
 import { githubRoutes } from "./routes/github";
 import { internalRoutes } from "./routes/internal";
 import { jobRoutes } from "./routes/jobs";
+import { metricRoutes } from "./routes/metrics";
 import { modelRoutes } from "./routes/models";
 import { onboardingRoutes } from "./routes/onboarding";
 import { projectSettingsRoutes } from "./routes/projectSettings";
@@ -76,6 +77,7 @@ export function createApp() {
   app.route("/", runRoutes);
   app.route("/", qualityRoutes);
   app.route("/", modelRoutes);
+  app.route("/", metricRoutes);
   app.route("/", projectSettingsRoutes);
   app.route("/", upgradeReportRoutes);
   app.route("/", workspaceAdminRoutes);
