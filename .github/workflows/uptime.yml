@@ -1,0 +1,96 @@
+name: uptime
+
+# An account-level AWS outage takes every AWS-side alarm down with it, and a daily job that fails
+# into an inbox is easy to miss. This check runs on GitHub, which needs
+# nothing from AWS, and raises a GitHub issue when the public site goes down, so the signal is a
+# thing someone has to close rather than another failed run in a list.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Scheduled checks only make sense against a deployed stage.
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      # No setup-node and no install: the check is one file that uses built-in fetch, so it stays
+      # up even when the repo's toolchain does not.
+      - uses: actions/checkout@v5
+
+      - name: Check the public surfaces
+        id: check
+        env:
+          # Each stage's console and its /api/health, e.g.
+          # "https://dev.example.com/ https://dev.example.com/api/health".
+          UPTIME_URLS: ${{ vars.UPTIME_URLS }}
+        run: |
+          set +e
+          node scripts/ops/uptime.mjs > /tmp/uptime.txt 2>&1
+          status=$?
+          cat /tmp/uptime.txt
+          echo "failed=$status" >> "$GITHUB_OUTPUT"
+
+      # Exit 2 means UPTIME_URLS is empty: a setup problem, shown as a failed run, not an outage.
+      - name: Open or update the outage issue
+        if: steps.check.outputs.failed == '1'
+        uses: actions/github-script@v8
+        env:
+          REPORT_FILE: /tmp/uptime.txt
+        with:
+          script: |
+            const fs = require("node:fs");
+            const report = fs.readFileSync(process.env.REPORT_FILE, "utf8").trim();
+            const title = "Site is down";
+            const body = [
+              "The uptime check failed. Run: " +
+                `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              "",
+              "```",
+              report,
+              "```",
+              "",
+              "This issue closes itself when the check passes again.",
+            ].join("\n");
+            const open = await github.rest.issues.listForRepo({
+              ...context.repo, state: "open", labels: "uptime",
+            });
+            if (open.data.length) {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: open.data[0].number, body,
+              });
+            } else {
+              await github.rest.issues.create({ ...context.repo, title, body, labels: ["uptime"] });
+            }
+
+      - name: Close the outage issue once it is back
+        if: steps.check.outputs.failed == '0'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const open = await github.rest.issues.listForRepo({
+              ...context.repo, state: "open", labels: "uptime",
+            });
+            for (const issue of open.data) {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: issue.number,
+                body: "The uptime check passed again, so this is closing.",
+              });
+              await github.rest.issues.update({
+                ...context.repo, issue_number: issue.number, state: "closed",
+              });
+            }
+
+      - name: Fail the run so it also shows in the Actions list
+        if: steps.check.outputs.failed != '0'
+        run: exit 1

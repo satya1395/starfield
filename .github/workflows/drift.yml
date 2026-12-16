@@ -1,0 +1,115 @@
+name: drift
+
+# Once a night, check that what is actually deployed on dev and staging still matches what
+# this repo and docs/OPERATIONS.md say. Read-only: it describes ECS/ECR/CloudFormation/Secrets
+# Manager, runs `cdk diff`, and reads one migrations table. It never deploys, and never prints a
+# secret value — only key names.
+#
+# One issue per stage, titled "Drift: <stage>": opened when drift is found, a dated comment
+# appended when it is still there the next night, closed when the stage comes back clean.
+
+on:
+  schedule:
+    # 09:00 UTC, after the US evening and before the European afternoon.
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Scheduled checks only make sense against a deployed stage.
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The GitHub environment of the same name supplies AWS_ROLE_ARN and the DNS_ZONE variable,
+        # exactly as deploy-dev.yml consumes them. `starfield-staging-ci` is not deployed (only one
+        # GitHub OIDC provider per account), so the staging environment points at the dev deploy
+        # role today — one account, and these calls are reads.
+        stage: [dev, staging]
+    environment: ${{ matrix.stage }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The image check asks whether a deployed commit is an ancestor of main.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+
+      - name: Check for drift
+        id: drift
+        continue-on-error: true
+        # Repository secrets DRIFT_DATABASE_URL_DEV / DRIFT_DATABASE_URL_STAGING: read-only Neon
+        # connection strings. Absent, the migrations check reports "skipped" instead of failing.
+        env:
+          DRIFT_DATABASE_URL: ${{ secrets[format('DRIFT_DATABASE_URL_{0}', matrix.stage)] }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+        run: |
+          node infra/cdk/scripts/drift-check.mjs \
+            --stage ${{ matrix.stage }} \
+            --zone "${{ vars.DNS_ZONE || format('{0}.example.com', matrix.stage) }}" \
+            --out drift-report.md
+
+      - name: Open, update or close the drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "Drift: ${{ matrix.stage }}"
+          CLEAN: ${{ steps.drift.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          # The script writes the report itself; this only covers it dying before it could.
+          if [ ! -f drift-report.md ]; then
+            printf '## Drift check — %s\n\nThe check did not produce a report; see the run log.\n' \
+              "${{ matrix.stage }}" > drift-report.md
+          fi
+          number=$(gh issue list --state open --limit 200 --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          {
+            echo ""
+            echo "---"
+            echo "[Workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          } >> drift-report.md
+
+          if [ "$CLEAN" = "true" ]; then
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body-file drift-report.md
+              gh issue close "$number" --comment "Clean again — closing until the next drift."
+              echo "closed #$number"
+            else
+              echo "clean, no open issue"
+            fi
+            exit 0
+          fi
+
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file drift-report.md
+            echo "commented on #$number"
+          else
+            gh issue create --title "$TITLE" \
+              --body-file drift-report.md \
+              --label drift 2>/dev/null \
+              || gh issue create --title "$TITLE" --body-file drift-report.md
+          fi
+          # The job still fails so the schedule's own notifications fire.
+          exit 1

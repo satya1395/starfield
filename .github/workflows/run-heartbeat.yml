@@ -1,0 +1,101 @@
+name: run-heartbeat
+
+# The uptime check asks whether the API answers. This asks whether the product is doing anything.
+# An expired trial stops every run silently: the scheduler keeps firing, run creation is refused
+# with a 402, background loops swallow 402s by design, and the API goes on answering 200. Nothing
+# alarms. This catches it the next morning.
+
+on:
+  schedule:
+    - cron: "30 7 * * *" # after the 06:00 UTC daily jobs, with room for a slow run
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: run-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Scheduled checks only make sense against a deployed stage.
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [dev, staging]
+    environment: ${{ matrix.stage }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # psql ships on the ubuntu runner, so there is nothing to install and the check keeps working
+      # even when the repo's toolchain does not.
+      - name: Has this stage run anything?
+        id: check
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set +e
+          ./scripts/ops/run-heartbeat.sh "${{ matrix.stage }}" > /tmp/heartbeat.txt 2>&1
+          status=$?
+          cat /tmp/heartbeat.txt
+          echo "failed=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the issue
+        if: steps.check.outputs.failed != '0'
+        uses: actions/github-script@v8
+        env:
+          REPORT_FILE: /tmp/heartbeat.txt
+          STAGE: ${{ matrix.stage }}
+        with:
+          script: |
+            const fs = require("node:fs");
+            const report = fs.readFileSync(process.env.REPORT_FILE, "utf8").trim();
+            const stage = process.env.STAGE;
+            const label = `heartbeat:${stage}`;
+            const body = [
+              `The run heartbeat failed on **${stage}**: no scheduled run of the jobs it fired succeeded in` +
+                " the last 26 hours, or a job is past its next run, though the API may still be answering. Run: " +
+                `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              "",
+              "```",
+              report,
+              "```",
+              "",
+              "A trial that has expired is the usual cause, and it is silent: see",
+              "scripts/ops/run-heartbeat.sql.",
+              "",
+              "This issue closes itself when a run succeeds again.",
+            ].join("\n");
+            const open = await github.rest.issues.listForRepo({ ...context.repo, state: "open", labels: label });
+            if (open.data.length) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: open.data[0].number, body });
+            } else {
+              await github.rest.issues.create({
+                ...context.repo, title: `No runs on ${stage}`, body, labels: [label],
+              });
+            }
+
+      - name: Close the issue once runs are back
+        if: steps.check.outputs.failed == '0'
+        uses: actions/github-script@v8
+        env:
+          STAGE: ${{ matrix.stage }}
+        with:
+          script: |
+            const label = `heartbeat:${process.env.STAGE}`;
+            const open = await github.rest.issues.listForRepo({ ...context.repo, state: "open", labels: label });
+            for (const issue of open.data) {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: issue.number,
+                body: "A scheduled run has succeeded again, so this is closing.",
+              });
+              await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: "closed" });
+            }
+
+      - name: Fail the run so it shows in the Actions list
+        if: steps.check.outputs.failed != '0'
+        run: exit 1

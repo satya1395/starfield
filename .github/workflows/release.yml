@@ -1,0 +1,282 @@
+name: release
+
+# One artefact set, promoted: `ci` builds the api and runner images once per commit on
+# `main` and records their digests (`images-<sha>` → `images.json`); this workflow deploys those
+# digests, never a rebuild.
+#
+#   push to main ─▶ ci ─▶ release / dev      (automatic, on a green ci)
+#                          └▶ release / staging (workflow_dispatch, same digests, chosen sha)
+#
+# Each stage is: migrate → build the web bundle → deploy api, runner and web by name → smoke test.
+# Secrets are NOT synced here: `pnpm secrets:sync` needs the laptop `.env.<stage>` and would write
+# most keys empty in CI. It stays a laptop step, before the deploy that needs it.
+#
+# The `staging` job is `workflow_dispatch` rather than an automatic promotion: the dispatch itself is
+# the approval, so whoever can run workflows can promote. Where the repository's plan offers
+# environment protection rules, add a required reviewer to the `staging` environment as well
+# (docs/OPERATIONS.md, "Releasing").
+#
+# Environments supply `AWS_ROLE_ARN` (secret) and `DATABASE_URL` (secret, the stage's Neon owner
+# connection string, used only by the migration step), plus the `DNS_ZONE` and `AWS_REGION`
+# variables. `starfield-staging-ci` is not deployed (one GitHub OIDC provider per account),
+# so the staging environment points at the dev deploy role: it may assume the account's `cdk-*`
+# bootstrap roles, which is everything `cdk deploy` needs for any stack in the account.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: >-
+          Commit to promote to staging (full 40-character SHA). Empty promotes the newest commit
+          on main with a green ci — which is what dev is running.
+        required: false
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+  # `gh run download` / the artifacts API, to read the digests ci recorded.
+  actions: read
+
+jobs:
+  # Every green `ci` on main deploys dev. Laptop deploys of dev stop once this is live: the
+  # concurrency group below only keeps two *workflow* runs off the stacks, not a laptop.
+  dev:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: dev
+      url: https://dev.example.com
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    env:
+      STAGE: dev
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      ZONE: ${{ vars.DNS_ZONE || 'dev.example.com' }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+
+      - name: Read the digests ci built for this commit
+        id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --name "images-$SHA" --dir images
+          cat images/images.json
+          api=$(jq -r .api images/images.json)
+          runner=$(jq -r .runner images/images.json)
+          case "$api$runner" in
+            *sha256:*sha256:*) ;;
+            *) echo "::error::images.json does not hold two digests"; exit 1 ;;
+          esac
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Before the API rolls, and additive by rule 1 in docs/RELEASES.md. The script retries
+      # drizzle-kit and then counts the ledger against the journal; the exit code alone is not
+      # trusted. Migrations run as the Neon owner.
+      - name: Migrate dev
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: node scripts/ci/migrate.mjs
+
+      # The web stack uploads whatever `apps/web/dist` is on this machine, so it must be the
+      # bundle of the commit being deployed. VITE_POSTHOG_KEY is a public token, not a secret —
+      # it ships in the bundle either way — so it comes from an environment *variable*; empty
+      # (the default when it is not set on this environment) ships no PostHog SDK at all.
+      - name: Build the web bundle
+        env:
+          VITE_POSTHOG_KEY: ${{ vars.POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
+        run: |
+          rm -rf apps/web/dist
+          pnpm --filter @starfield/web build
+
+      - name: Deploy api, runner and web by digest
+        run: |
+          pnpm --filter @starfield/cdk exec cdk deploy \
+            starfield-$STAGE-api starfield-$STAGE-runner starfield-$STAGE-web \
+            --exclusively --require-approval never --output "cdk.out.$STAGE" \
+            -c stage=$STAGE -c zone="$ZONE" \
+            -c imageDigest.api=${{ steps.images.outputs.api }} \
+            -c imageDigest.runner=${{ steps.images.outputs.runner }}
+
+      - name: Smoke test
+        run: ./.github/scripts/smoke.sh "$ZONE"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### dev ← $SHA"
+            echo
+            echo "| What | Value |"
+            echo "|---|---|"
+            echo "| api | \`${{ steps.images.outputs.api }}\` |"
+            echo "| runner | \`${{ steps.images.outputs.runner }}\` |"
+            echo "| site | https://$ZONE |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Promotion. Same digests, same commit, one stage later. Run it by hand from the Actions tab
+  # once dev has been watched for a while.
+  staging:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: staging
+      url: https://staging.example.com
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      STAGE: staging
+      ZONE: ${{ vars.DNS_ZONE || 'staging.example.com' }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+    steps:
+      - name: Choose the commit to promote
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          sha="$INPUT_SHA"
+          if [ -z "$sha" ]; then
+            sha=$(gh api \
+              "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')
+            echo "No sha given; newest commit on main with a green ci: $sha"
+          fi
+          if [ -z "$sha" ]; then echo "::error::no commit to promote"; exit 1; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pick.outputs.sha }}
+          fetch-depth: 0
+      - name: Check the commit is on main
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$SHA" origin/main \
+            || { echo "::error::$SHA is not an ancestor of main"; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+
+      # The artefact of that commit's own ci run, not a rebuild: staging runs the bytes dev ran.
+      - name: Read the digests ci built for that commit
+        id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api \
+            "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::no successful ci run on main for $SHA"; exit 1
+          fi
+          gh run download "$run_id" --name "images-$SHA" --dir images
+          cat images/images.json
+          api=$(jq -r .api images/images.json)
+          runner=$(jq -r .runner images/images.json)
+          case "$api$runner" in
+            *sha256:*sha256:*) ;;
+            *) echo "::error::images.json does not hold two digests"; exit 1 ;;
+          esac
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Migrate staging
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: node scripts/ci/migrate.mjs
+
+      - name: Build the web bundle
+        env:
+          VITE_POSTHOG_KEY: ${{ vars.POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
+        run: |
+          rm -rf apps/web/dist
+          pnpm --filter @starfield/web build
+
+      - name: Deploy api, runner and web by digest
+        run: |
+          pnpm --filter @starfield/cdk exec cdk deploy \
+            starfield-$STAGE-api starfield-$STAGE-runner starfield-$STAGE-web \
+            --exclusively --require-approval never --output "cdk.out.$STAGE" \
+            -c stage=$STAGE -c zone="$ZONE" \
+            -c imageDigest.api=${{ steps.images.outputs.api }} \
+            -c imageDigest.runner=${{ steps.images.outputs.runner }}
+
+      - name: Smoke test
+        run: ./.github/scripts/smoke.sh "$ZONE"
+
+      # Keeps these images past the repositories' rolling limit of 50 builds, for as long as
+      # staging may stay on them.
+      - name: Tag the released images
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          ./.github/scripts/tag-release.sh "$STAGE" "$SHA" \
+            "${{ steps.images.outputs.api }}" "${{ steps.images.outputs.runner }}"
+
+      - name: Summary
+        if: always()
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          {
+            echo "### staging ← $SHA"
+            echo
+            echo "| What | Value |"
+            echo "|---|---|"
+            echo "| api | \`${{ steps.images.outputs.api }}\` |"
+            echo "| runner | \`${{ steps.images.outputs.runner }}\` |"
+            echo "| site | https://$ZONE |"
+          } >> "$GITHUB_STEP_SUMMARY"
