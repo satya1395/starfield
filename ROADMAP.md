@@ -139,17 +139,24 @@ Throughout:
   latest run:
   - *Healthy*: the models built and their tests passed.
   - *Test warning*: the models built, and a test warned.
-  - *Old data*: a model upstream failed in the latest run, so the metric is only true up to the
-    last good build. starfield shows that build, its time, and what stopped the latest one (for
-    example "214 orders have no customer").
+  - *Failed test*: the models built, but an error-level test on them failed. The warehouse
+    already holds the new rows, including the ones the test flagged, so the number is current but
+    not trusted. starfield shows the test and how many rows failed it.
+  - *Old data*: a model the metric needs failed or was skipped in the latest run (for example
+    because a test before it failed), so the warehouse still holds the last good build and the
+    metric is only true up to it. starfield shows that build, its time, and what stopped the
+    latest one (for example "214 orders have no customer").
   - *Broken*: the metric does not compile, or it has never had a good build.
+  - When more than one applies, the worst one counts, in the order Broken, Old data, Failed test,
+    Test warning.
 - **One metric's page**: its definition, time dimension, the dimensions it can be split by, its
   owner and file, the compiled SQL, and its lineage from source to metric with the state of each
   step.
 - **Query a metric through the API**: starfield compiles the definition to SQL, runs it in the
   warehouse with the read-only role, and returns the value with its health, the build it is true up
   to, and, when it is not healthy, why.
-- Alert rules can fire on a metric going *Old data* or *Broken*, not only on a failed run.
+- Alert rules can fire on a metric going *Failed test*, *Old data* or *Broken*, not only on a
+  failed run.
 
 ### 8. Connect any agent
 
@@ -162,9 +169,10 @@ Throughout:
   - `run_status`, `failing_tests`;
   - `run_query`: read-only SQL, at most 1,000 rows, off unless a project allows it;
   - `open_pull_request`: proposes a change; a person merges.
-- **A rule for unhealthy metrics**, set per project: send *Old data* with a warning, hold back
-  *Broken*. A warning tells the agent what to tell its user ("do not present this as today's
-  figure") and where to look.
+- **A rule for unhealthy metrics**, set per project for each state. By default *Test warning*,
+  *Failed test* and *Old data* are sent with a warning, and *Broken* is held back. A warning tells
+  the agent what to tell its user ("do not present this as today's figure", or "this includes 214
+  rows that failed a test") and where to look.
 - **An Agents page**: connect an agent with the copy-paste setup for Claude Code, Claude, ChatGPT,
   Cursor or any MCP client, see that it connected, and see each agent's owner, scope, questions and
   last use.
@@ -187,8 +195,9 @@ Throughout:
   test copy of the environment, and **checks that the new metric returns the same number as the
   answer it came from**. A mismatch stops the draft. Otherwise it opens a pull request with the
   question, both numbers and the test results; the usual checks run, and a person merges.
-- **Investigate from a metric**: a metric that is *Old data* or *Broken* has an Investigate button
-  that opens Ask with the metric, its failed run and its lineage already in view.
+- **Investigate from a metric**: a metric that is *Failed test*, *Old data* or *Broken* has an
+  Investigate button that opens Ask with the metric, its failed run and its lineage already in
+  view.
 - **Read-only, with limits**, through the same role, row limit and timeout as agents.
 - **An accuracy suite**: questions with known answers against the example project, run on every
   change to the assistant.
