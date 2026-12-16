@@ -30,7 +30,7 @@ flowchart LR
 
 ## apps/web
 
-110 source files in 24 folders. An arrow means "imports from"; the label is how many import statements.
+113 source files in 25 folders. An arrow means "imports from"; the label is how many import statements.
 
 ```mermaid
 flowchart LR
@@ -41,6 +41,7 @@ flowchart LR
   apps_web_features_issues["features/issues"]
   apps_web_features_jobs["features/jobs"]
   apps_web_features_lineage["features/lineage"]
+  apps_web_features_metrics["features/metrics"]
   apps_web_features_models["features/models"]
   apps_web_features_onboarding["features/onboarding"]
   apps_web_features_profile["features/profile"]
@@ -82,6 +83,10 @@ flowchart LR
   apps_web_features_lineage -->|1| apps_web_features_shell
   apps_web_features_lineage -->|2| apps_web_lib
   apps_web_features_lineage -->|1| apps_web_lib_api
+  apps_web_features_metrics -->|2| apps_web_features_lineage
+  apps_web_features_metrics -->|2| apps_web_features_shell
+  apps_web_features_metrics -->|4| apps_web_lib
+  apps_web_features_metrics -->|2| apps_web_lib_api
   apps_web_features_models -->|1| apps_web_features_lineage
   apps_web_features_models -->|1| apps_web_features_shell
   apps_web_features_models -->|1| apps_web_features_tests
@@ -130,6 +135,7 @@ flowchart LR
   apps_web_routes -->|1| apps_web_features_issues
   apps_web_routes -->|2| apps_web_features_jobs
   apps_web_routes -->|1| apps_web_features_lineage
+  apps_web_routes -->|1| apps_web_features_metrics
   apps_web_routes -->|2| apps_web_features_models
   apps_web_routes -->|3| apps_web_features_onboarding
   apps_web_routes -->|1| apps_web_features_profile
@@ -141,8 +147,8 @@ flowchart LR
   apps_web_routes -->|1| apps_web_features_tests
   apps_web_routes -->|1| apps_web_features_upgrade
   apps_web_routes -->|9| apps_web_features_workspace
-  apps_web_routes -->|15| apps_web_lib
-  apps_web_routes -->|26| apps_web_lib_api
+  apps_web_routes -->|16| apps_web_lib
+  apps_web_routes -->|27| apps_web_lib_api
   apps_web_routes -->|3| apps_web_lib_stores
 ```
 
@@ -156,6 +162,7 @@ Workspace packages imported, by folder:
 | features/issues | `@starfield/contracts`, `@starfield/ui` |
 | features/jobs | `@starfield/contracts`, `@starfield/ui` |
 | features/lineage | `@starfield/contracts`, `@starfield/ui` |
+| features/metrics | `@starfield/contracts`, `@starfield/ui` |
 | features/models | `@starfield/contracts`, `@starfield/ui` |
 | features/onboarding | `@starfield/contracts`, `@starfield/ui` |
 | features/profile | `@starfield/ui` |
@@ -177,15 +184,15 @@ Most depended-on files (change these carefully):
 
 | File | Imported by |
 |---|---|
-| [src/lib/api/queries.ts](../../apps/web/src/lib/api/queries.ts) | 64 files |
-| [src/lib/search.ts](../../apps/web/src/lib/search.ts) | 20 files |
-| [src/features/shell/useProjectNav.ts](../../apps/web/src/features/shell/useProjectNav.ts) | 16 files |
+| [src/lib/api/queries.ts](../../apps/web/src/lib/api/queries.ts) | 67 files |
+| [src/lib/search.ts](../../apps/web/src/lib/search.ts) | 21 files |
+| [src/features/shell/useProjectNav.ts](../../apps/web/src/features/shell/useProjectNav.ts) | 18 files |
 | [src/lib/role.ts](../../apps/web/src/lib/role.ts) | 13 files |
 | [src/lib/analytics.ts](../../apps/web/src/lib/analytics.ts) | 11 files |
+| [src/lib/status.ts](../../apps/web/src/lib/status.ts) | 9 files |
+| [src/features/lineage/nav.ts](../../apps/web/src/features/lineage/nav.ts) | 8 files |
 | [src/lib/api/client.ts](../../apps/web/src/lib/api/client.ts) | 7 files |
-| [src/lib/status.ts](../../apps/web/src/lib/status.ts) | 7 files |
 | [src/lib/stores/ui.ts](../../apps/web/src/lib/stores/ui.ts) | 7 files |
-| [src/features/lineage/nav.ts](../../apps/web/src/features/lineage/nav.ts) | 6 files |
 | [src/features/shared/pickers.tsx](../../apps/web/src/features/shared/pickers.tsx) | 6 files |
 | [src/features/shared/Avatar.tsx](../../apps/web/src/features/shared/Avatar.tsx) | 5 files |
 | [src/features/onboarding/AuthLayout.tsx](../../apps/web/src/features/onboarding/AuthLayout.tsx) | 4 files |

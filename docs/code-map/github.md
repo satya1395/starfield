@@ -80,8 +80,8 @@ start routes share [`startFlow`](../../apps/api/src/routes/github.ts#L88); the c
    [`GetStartedPage`](../../apps/web/src/features/workspace/GetStartedPage.tsx#L101).
 
 **Wizard search and probe.** [`NewProjectWizard`](../../apps/web/src/features/workspace/NewProjectWizard.tsx#L68) calls
-[`githubReposQuery`](../../apps/web/src/lib/api/queries.ts#L1041), only once Get started says installed, and
-[`githubDbtProbeQuery`](../../apps/web/src/lib/api/queries.ts#L1052). On the API, both routes go through
+[`githubReposQuery`](../../apps/web/src/lib/api/queries.ts#L1068), only once Get started says installed, and
+[`githubDbtProbeQuery`](../../apps/web/src/lib/api/queries.ts#L1079). On the API, both routes go through
 [`installationOf`](../../apps/api/src/routes/github.ts#L59) (404 with no row, 409 when suspended).
 [`searchRepositories`](../../apps/api/src/lib/github.ts#L378) pages `/installation/repositories` (at most 5 pages of
 100) for `selected`, or uses `/search/repositories` with `org:` or `user:` for `all`.

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type MetricDetail, type MetricList, RUNNER_PROTOCOL_CURRENT } from "@starfield/contracts";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../app";
 import { getSystemDb, schema } from "../db";
@@ -203,6 +203,16 @@ beforeAll(async () => {
     }),
   );
   if (ok2.status !== 200) throw new Error(`results 2: ${ok2.status}`);
+  // Both runs finished: run 1 cleanly, run 2 with a failed test. Health history reads finished
+  // runs only.
+  for (const [number, status] of [
+    [1, "succeeded"],
+    [2, "failed"],
+  ] as const)
+    await db
+      .update(schema.runs)
+      .set({ status, finishedAt: new Date() })
+      .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, number)));
 });
 
 afterAll(async () => {
@@ -260,8 +270,16 @@ describe("metrics", () => {
           lastBuild: expect.objectContaining({ id: "run_2", number: 2 }),
           trueUpTo: null,
         },
+        history: [
+          { run: 1, state: "healthy" },
+          { run: 2, state: "failed_test" },
+        ],
       }),
     );
+    expect(body.metrics.find((m) => m.name === "new_customers")?.history).toEqual([
+      { run: 1, state: "healthy" },
+      { run: 2, state: "old_data" },
+    ]);
   });
 
   it("shows a metric's definition, why it is old and its lineage", async (ctx) => {
@@ -333,6 +351,115 @@ describe("metrics", () => {
     const step = body.lineage.find((s) => s.name === "stg_payments");
     expect(step?.status).toBe("ok");
     expect(step?.problems).toEqual([{ test: "stg_payments", status: "fail", rows: 3 }]);
+  });
+
+  it("keeps the run history of a metric whose models left the graph", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    await getSystemDb()
+      .insert(schema.metrics)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        name: "gone_metric",
+        models: ["model.acme_analytics.gone"],
+      });
+    const body = (await (await call(`${base}/metrics`)).json()) as MetricList;
+    const gone = body.metrics.find((m) => m.name === "gone_metric");
+    expect(gone?.health.state).toBe("broken");
+    expect(gone?.history.length).toBeGreaterThan(0);
+    expect(new Set(gone?.history.map((p) => p.state))).toEqual(new Set(["broken"]));
+    // Alone, as on its panel, it reads no node at all.
+    const detail = (await (await call(`${base}/metrics/gone_metric`)).json()) as MetricDetail;
+    expect(detail.history).toEqual(gone?.history);
+    await getSystemDb()
+      .delete(schema.metrics)
+      .where(
+        and(eq(schema.metrics.projectId, ids.project), eq(schema.metrics.name, "gone_metric")),
+      );
+  });
+
+  it("reads a source's last load in the selected environment only", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    const source = "source.acme_analytics.stripe.payments";
+    await db.insert(schema.models).values({
+      workspaceId: ids.workspace,
+      projectId: ids.project,
+      name: "stripe.payments",
+      uniqueId: source,
+      materialization: "source",
+    });
+    // The trimmed manifest has no sources block, so ingestion dropped this edge; put it back.
+    await db
+      .update(schema.models)
+      .set({ upstream: [source] })
+      .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, "stg_payments")));
+    const shared = new Date("2026-12-09T05:48:00.000Z");
+    await db.insert(schema.sources).values({
+      workspaceId: ids.workspace,
+      projectId: ids.project,
+      name: "stripe.payments",
+      loader: "Fivetran",
+      lastLoadedAt: shared,
+    });
+    const step = async (env: string) => {
+      const detail = (await (
+        await call(`${base}/metrics/gross_sales?env=${env}`)
+      ).json()) as MetricDetail;
+      return detail.lineage.find((s) => s.name === "stripe.payments");
+    };
+    // Production contributes to lineage: the project's freshness is its freshness.
+    expect((await step("prod"))?.loadedAt).toBe(shared.toISOString());
+    // Staging does not, and has checked nothing itself.
+    await db
+      .update(schema.environments)
+      .set({ contributesToLineage: false })
+      .where(
+        and(
+          eq(schema.environments.projectId, ids.project),
+          eq(schema.environments.slug, "staging"),
+        ),
+      );
+    expect((await step("staging"))?.loadedAt).toBeNull();
+    // Once staging checks freshness, it shows its own load.
+    const [staging] = await db
+      .select({ id: schema.environments.id })
+      .from(schema.environments)
+      .where(
+        and(
+          eq(schema.environments.projectId, ids.project),
+          eq(schema.environments.slug, "staging"),
+        ),
+      );
+    const [run] = await db
+      .insert(schema.runs)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        number: 50,
+        jobName: "Freshness",
+        environmentId: staging?.id as string,
+        status: "succeeded",
+        kind: "manual",
+        trigger: "Manual · metrics test",
+        commands: ["dbt source freshness"],
+        result: "",
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      })
+      .returning();
+    const own = new Date("2026-12-10T07:00:00.000Z");
+    await db.insert(schema.runResults).values({
+      workspaceId: ids.workspace,
+      runId: run?.id as string,
+      step: 1,
+      uniqueId: source,
+      type: "source",
+      name: "stripe.payments",
+      status: "pass",
+      maxLoadedAt: own,
+    });
+    expect((await step("staging"))?.loadedAt).toBe(own.toISOString());
   });
 
   it("answers 404 for a metric or an environment that does not exist", async (ctx) => {

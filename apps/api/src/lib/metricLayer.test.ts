@@ -235,6 +235,37 @@ describe("metricHealth", () => {
 });
 
 describe("lineageSteps", () => {
+  it("says when a source upstream last loaded", () => {
+    const withSource = new Map(graph);
+    withSource.set("source.acme.shop.orders", {
+      uniqueId: "source.acme.shop.orders",
+      name: "shop.orders",
+      kind: "source",
+      materialization: "source",
+      upstream: [],
+    });
+    const stg = withSource.get("model.acme.stg_orders") as GraphNode;
+    withSource.set(stg.uniqueId, {
+      ...stg,
+      upstream: [...stg.upstream, "source.acme.shop.orders"],
+    });
+    const steps = lineageSteps({
+      models: ["model.acme.orders"],
+      graph: withSource,
+      states: allOk(9),
+      tests: [],
+      loads: new Map([["shop.orders", "2026-12-09T05:48:00.000Z"]]),
+    });
+    expect(steps.find((x) => x.kind === "source")).toEqual(
+      expect.objectContaining({
+        name: "shop.orders",
+        kind: "source",
+        loadedAt: "2026-12-09T05:48:00.000Z",
+      }),
+    );
+    expect(steps.find((x) => x.name === "orders")?.loadedAt).toBeNull();
+  });
+
   it("lists what a metric reads, sources first, with each step's tests", () => {
     const steps = lineageSteps({
       models: ["model.acme.orders"],

@@ -1,11 +1,12 @@
 import {
   MetricDetail,
   type MetricHealthState,
+  type MetricHistoryPoint,
   MetricList,
   type MetricRunRef,
   type NodeKind,
 } from "@starfield/contracts";
-import { and, desc, eq, inArray, not, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, lte, not, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { type AppContext, requireProject, requireUser, requireWorkspace } from "../lib/context";
 import { notFound } from "../lib/http";
@@ -78,18 +79,71 @@ function namesUpstream(models: string[], graph: Map<string, GraphNode>): string[
 
 const iso = (v: Date | string) => (v instanceof Date ? v : new Date(v)).toISOString();
 
+const BUILT = ["model", "seed", "snapshot"];
+const HISTORY_RUNS = 14;
+
+interface ResultRow {
+  name: string;
+  type: string;
+  status: string;
+  message: string;
+  failures: number | null;
+  number: number;
+  at: Date | string;
+}
+
+/** What the environment's results said about each node and test, as of some run. */
+interface Replay {
+  states: Map<string, NodeState>;
+  tests: Map<string, TestState>;
+  /** Test name → the node it checks, from the project's tests. */
+  testModel: Map<string, string>;
+}
+
+const runRef = (r: { number: number; at: Date | string }): MetricRunRef => ({
+  id: publicRunId(r.number),
+  number: r.number,
+  at: iso(r.at),
+});
+
+/** Applies one result on top of what came before it. A skipped test did not run: it changes nothing. */
+function apply(acc: Replay, r: ResultRow) {
+  if (r.type === "test") {
+    const model = acc.testModel.get(r.name);
+    if (!model || r.status === "skipped") return;
+    acc.tests.set(r.name, {
+      name: r.name,
+      model,
+      status: r.status,
+      failures: r.failures ?? 0,
+      message: r.message,
+    });
+    return;
+  }
+  const run = runRef(r);
+  const lastGood =
+    r.status === "success" && BUILT.includes(r.type)
+      ? run
+      : (acc.states.get(r.name)?.lastGood ?? null);
+  acc.states.set(r.name, { latest: { status: r.status, message: r.message, run }, lastGood });
+}
+
+const testsOf = (acc: Replay) =>
+  [...acc.tests.values()].sort((a, b) => a.name.localeCompare(b.name));
+
 /**
- * Latest results in the environment for these nodes and the tests on them, and each node's latest
- * success. A skipped test did not run, so it leaves the result before it in place, as on Tests.
+ * The latest results in the environment for these nodes and the tests on them, and each node's
+ * latest success: everything, or only what happened before run `beforeRun`.
  */
 async function environmentState(
   scope: Scope,
   environmentId: string,
   nodeNames: string[],
-): Promise<{ states: Map<string, NodeState>; tests: TestState[] }> {
+  beforeRun?: number,
+): Promise<Replay> {
   const db = getDb();
-  const states = new Map<string, NodeState>();
-  if (nodeNames.length === 0) return { states, tests: [] };
+  const acc: Replay = { states: new Map(), tests: new Map(), testModel: new Map() };
+  if (nodeNames.length === 0) return acc;
   const testRows = await db
     .select({ name: schema.tests.name, model: schema.tests.model })
     .from(schema.tests)
@@ -100,81 +154,183 @@ async function environmentState(
         inArray(schema.tests.model, nodeNames),
       ),
     );
-  const testModel = new Map(testRows.map((t) => [t.name, t.model]));
+  acc.testModel = new Map(testRows.map((t) => [t.name, t.model]));
   const rr = schema.runResults;
   const inEnvironment = and(
-    eq(rr.workspaceId, scope.workspaceId),
-    eq(schema.runs.workspaceId, scope.workspaceId),
-    eq(schema.runs.projectId, scope.projectId),
-    eq(schema.runs.environmentId, environmentId),
+    resultsIn(scope, environmentId),
+    beforeRun === undefined ? undefined : lt(schema.runs.number, beforeRun),
   );
-  const columns = {
-    name: rr.name,
-    type: rr.type,
-    status: rr.status,
-    message: rr.message,
-    failures: rr.failures,
-    number: schema.runs.number,
-    at: rr.createdAt,
-  };
-  const [latest, good] = await Promise.all([
+  const [good, latest] = await Promise.all([
     db
-      .selectDistinctOn([rr.type, rr.name], columns)
-      .from(rr)
-      .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
-      .where(
-        and(
-          inEnvironment,
-          inArray(rr.name, [...nodeNames, ...testModel.keys()]),
-          not(and(eq(rr.type, "test"), eq(rr.status, "skipped")) ?? sql`false`),
-        ),
-      )
-      .orderBy(rr.type, rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
-    db
-      .selectDistinctOn([rr.type, rr.name], columns)
+      .selectDistinctOn([rr.type, rr.name], resultColumns)
       .from(rr)
       .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
       .where(
         and(
           inEnvironment,
           inArray(rr.name, nodeNames),
-          inArray(rr.type, ["model", "seed", "snapshot"]),
+          inArray(rr.type, BUILT),
           eq(rr.status, "success"),
         ),
       )
       .orderBy(rr.type, rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
+    db
+      .selectDistinctOn([rr.type, rr.name], resultColumns)
+      .from(rr)
+      .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
+      .where(
+        and(
+          inEnvironment,
+          inArray(rr.name, [...nodeNames, ...acc.testModel.keys()]),
+          not(and(eq(rr.type, "test"), eq(rr.status, "skipped")) ?? sql`false`),
+        ),
+      )
+      .orderBy(rr.type, rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
   ]);
-  const ref = (r: { number: number; at: Date | string }): MetricRunRef => ({
-    id: publicRunId(r.number),
-    number: r.number,
-    at: iso(r.at),
-  });
-  const tests: TestState[] = [];
-  for (const r of latest) {
-    if (r.type === "test") {
-      const model = testModel.get(r.name);
-      if (model)
-        tests.push({
-          name: r.name,
-          model,
-          status: r.status,
-          failures: r.failures ?? 0,
-          message: r.message,
-        });
-      continue;
+  // The last success first, then the latest result on top of it.
+  for (const r of good) apply(acc, r);
+  for (const r of latest) apply(acc, r);
+  return acc;
+}
+
+const resultColumns = {
+  name: schema.runResults.name,
+  type: schema.runResults.type,
+  status: schema.runResults.status,
+  message: schema.runResults.message,
+  failures: schema.runResults.failures,
+  number: schema.runs.number,
+  at: schema.runResults.createdAt,
+};
+
+function resultsIn(scope: Scope, environmentId: string) {
+  return and(
+    eq(schema.runResults.workspaceId, scope.workspaceId),
+    eq(schema.runs.workspaceId, scope.workspaceId),
+    eq(schema.runs.projectId, scope.projectId),
+    eq(schema.runs.environmentId, environmentId),
+  );
+}
+
+/**
+ * Each metric's health after each of the environment's last finished runs, oldest first: the
+ * results before the first of them, then every result up to each run, replayed in order.
+ */
+async function healthHistory(
+  scope: Scope,
+  env: { id: string; name: string },
+  metrics: { name: string; models: string[] }[],
+  graph: Map<string, GraphNode>,
+): Promise<Map<string, MetricHistoryPoint[]>> {
+  const out = new Map<string, MetricHistoryPoint[]>(metrics.map((m) => [m.name, []]));
+  const nodeNames = namesUpstream(
+    metrics.flatMap((m) => m.models),
+    graph,
+  );
+  const db = getDb();
+  const runs = (
+    await db
+      .select({ number: schema.runs.number })
+      .from(schema.runs)
+      .where(
+        and(
+          eq(schema.runs.workspaceId, scope.workspaceId),
+          eq(schema.runs.projectId, scope.projectId),
+          eq(schema.runs.environmentId, env.id),
+          inArray(schema.runs.status, ["succeeded", "warning", "failed"]),
+        ),
+      )
+      .orderBy(desc(schema.runs.number))
+      .limit(HISTORY_RUNS)
+  )
+    .map((r) => r.number)
+    .reverse();
+  const first = runs[0];
+  const last = runs.at(-1);
+  if (first === undefined || last === undefined) return out;
+  // A metric whose models left the graph reads nothing, and is broken after every run: keep the
+  // runs, so its strip says so instead of "No runs".
+  const acc = await environmentState(scope, env.id, nodeNames, first);
+  const rr = schema.runResults;
+  const rows =
+    nodeNames.length === 0
+      ? []
+      : await db
+          .select(resultColumns)
+          .from(rr)
+          .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
+          .where(
+            and(
+              resultsIn(scope, env.id),
+              gte(schema.runs.number, first),
+              lte(schema.runs.number, last),
+              inArray(rr.name, [...nodeNames, ...acc.testModel.keys()]),
+            ),
+          )
+          .orderBy(schema.runs.number, rr.step, rr.createdAt);
+  let i = 0;
+  for (const run of runs) {
+    for (; i < rows.length && (rows[i] as ResultRow).number <= run; i++)
+      apply(acc, rows[i] as ResultRow);
+    const tests = testsOf(acc);
+    for (const m of metrics) {
+      const { state } = metricHealth({
+        models: m.models,
+        graph,
+        states: acc.states,
+        tests,
+        environment: env.name,
+      });
+      out.get(m.name)?.push({ run, state });
     }
-    states.set(r.name, {
-      latest: { status: r.status, message: r.message, run: ref(r) },
-      lastGood: null,
-    });
   }
-  for (const r of good) {
-    const state = states.get(r.name) ?? { latest: null, lastGood: null };
-    state.lastGood = ref(r);
-    states.set(r.name, state);
-  }
-  tests.sort((a, b) => a.name.localeCompare(b.name));
-  return { states, tests };
+  return out;
+}
+
+/**
+ * When each source upstream last loaded, as the environment's own latest freshness checks saw it.
+ * The project's `sources` rows hold freshness written by the environments that contribute to
+ * lineage, so only those environments fall back to them; any other environment shows only what it
+ * checked itself.
+ */
+async function sourceLoads(
+  scope: Scope,
+  env: { id: string; contributesToLineage: boolean },
+  names: string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (names.length === 0) return out;
+  const rr = schema.runResults;
+  const [own, shared] = await Promise.all([
+    getDb()
+      .selectDistinctOn([rr.name], { name: rr.name, at: rr.maxLoadedAt })
+      .from(rr)
+      .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
+      .where(
+        and(
+          resultsIn(scope, env.id),
+          eq(rr.type, "source"),
+          inArray(rr.name, names),
+          isNotNull(rr.maxLoadedAt),
+        ),
+      )
+      .orderBy(rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
+    env.contributesToLineage
+      ? getDb()
+          .select({ name: schema.sources.name, at: schema.sources.lastLoadedAt })
+          .from(schema.sources)
+          .where(
+            and(
+              eq(schema.sources.workspaceId, scope.workspaceId),
+              eq(schema.sources.projectId, scope.projectId),
+              inArray(schema.sources.name, names),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+  for (const r of shared) if (r.at) out.set(r.name, iso(r.at));
+  for (const r of own) if (r.at) out.set(r.name, iso(r.at));
+  return out;
 }
 
 /** The scoped environment (`?env=`, production's slug `prod` by default). */
@@ -183,6 +339,7 @@ async function scopedEnvironment(scope: Scope, slug: string) {
     .select({
       id: schema.environments.id,
       slug: schema.environments.slug,
+      contributesToLineage: schema.environments.contributesToLineage,
       name: schema.environments.name,
     })
     .from(schema.environments)
@@ -233,14 +390,19 @@ export const metricRoutes = newRouter<Vars>()
           .orderBy(desc(schema.runs.number))
           .limit(1),
       ]);
-      const { states, tests } = await environmentState(
-        scope,
-        env.id,
-        namesUpstream(
-          rows.flatMap((m) => m.models),
-          graph,
+      const [now, history] = await Promise.all([
+        environmentState(
+          scope,
+          env.id,
+          namesUpstream(
+            rows.flatMap((m) => m.models),
+            graph,
+          ),
         ),
-      );
+        healthHistory(scope, env, rows, graph),
+      ]);
+      const { states } = now;
+      const tests = testsOf(now);
       const metrics = rows
         .map((m) => ({
           name: m.name,
@@ -249,6 +411,7 @@ export const metricRoutes = newRouter<Vars>()
           type: m.type,
           models: m.models.map((id) => graph.get(id)?.name ?? id.split(".").pop() ?? id),
           health: metricHealth({ models: m.models, graph, states, tests, environment: env.name }),
+          history: history.get(m.name) ?? [],
         }))
         .sort(byHealth);
       const counts = Object.fromEntries(HEALTH_ORDER.map((s) => [s, 0])) as Record<
@@ -290,11 +453,18 @@ export const metricRoutes = newRouter<Vars>()
         .limit(1);
       if (!m) throw notFound("Metric not found");
       const graph = await projectGraph(scope);
-      const { states, tests } = await environmentState(
-        scope,
-        env.id,
-        namesUpstream(m.models, graph),
-      );
+      const names = namesUpstream(m.models, graph);
+      const [now, history, loads] = await Promise.all([
+        environmentState(scope, env.id, names),
+        healthHistory(scope, env, [m], graph),
+        sourceLoads(
+          scope,
+          env,
+          names.filter((n) => [...graph.values()].some((g) => g.name === n && g.kind === "source")),
+        ),
+      ]);
+      const { states } = now;
+      const tests = testsOf(now);
       return c.json(
         MetricDetail.parse({
           name: m.name,
@@ -303,6 +473,7 @@ export const metricRoutes = newRouter<Vars>()
           type: m.type,
           models: m.models.map((id) => graph.get(id)?.name ?? id.split(".").pop() ?? id),
           health: metricHealth({ models: m.models, graph, states, tests, environment: env.name }),
+          history: history.get(m.name) ?? [],
           formula: m.formula,
           filter: m.filter,
           timeDimension: m.timeDimension,
@@ -311,7 +482,7 @@ export const metricRoutes = newRouter<Vars>()
           owner: m.owner,
           file: m.file,
           environment: { slug: env.slug, name: env.name },
-          lineage: lineageSteps({ models: m.models, graph, states, tests }),
+          lineage: lineageSteps({ models: m.models, graph, states, tests, loads }),
         }),
       );
     },

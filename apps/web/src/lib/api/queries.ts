@@ -46,6 +46,8 @@ import {
   type MembersAction,
   MembersOverview,
   MembersPeoplePage,
+  MetricDetail,
+  MetricList,
   ModelColumns,
   ModelDetail,
   ModelRuns,
@@ -436,7 +438,7 @@ export function useActiveRuns(workspace: string, project: string, env: string) {
   const previous = useRef(running);
   useEffect(() => {
     if (previous.current > 0 && running === 0) {
-      for (const key of ["runs", "home", "jobs"])
+      for (const key of ["runs", "home", "jobs", "metrics"])
         qc.invalidateQueries({ queryKey: [key, workspace, project] });
     }
     previous.current = running;
@@ -637,6 +639,31 @@ export function useJobAction(workspace: string, project: string) {
     },
   });
 }
+
+// --- Metrics screen ----------------------------------------------------------
+
+export const metricsQuery = (workspace: string, project: string, env: string) =>
+  queryOptions({
+    queryKey: ["metrics", workspace, project, env],
+    queryFn: () => api(`${base(workspace, project)}/metrics?env=${env}`, MetricList),
+  });
+
+/** Loaded when a metric's panel opens, never with the list. */
+export const metricDetailQuery = (
+  workspace: string,
+  project: string,
+  metric: string | null,
+  env: string,
+) =>
+  queryOptions({
+    queryKey: ["metrics", workspace, project, env, metric],
+    queryFn: () =>
+      api(
+        `${base(workspace, project)}/metrics/${encodeURIComponent(metric ?? "")}?env=${env}`,
+        MetricDetail,
+      ),
+    enabled: metric !== null,
+  });
 
 // --- Tests screen ------------------------------------------------------------
 

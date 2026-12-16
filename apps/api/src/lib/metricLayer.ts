@@ -414,6 +414,8 @@ export function lineageSteps(opts: {
   graph: Map<string, GraphNode>;
   states: Map<string, NodeState>;
   tests: TestState[];
+  /** Source name → when it last loaded (ISO). */
+  loads?: Map<string, string>;
 }): MetricLineageStep[] {
   const chain = ancestors(opts.models, opts.graph);
   const inChain = new Set(chain.map((n) => n.uniqueId));
@@ -440,6 +442,7 @@ export function lineageSteps(opts: {
         materialization: n.materialization,
         status: latest ? (STATUS[latest.status] ?? "unknown") : "unknown",
         at: latest?.run.at ?? null,
+        loadedAt: n.kind === "source" ? (opts.loads?.get(n.name) ?? null) : null,
         tests: {
           passed: tests.filter((t) => t.status === "pass").length,
           warned: tests.filter((t) => t.status === "warn").length,
