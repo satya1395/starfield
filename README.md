@@ -167,14 +167,13 @@ Notes:
 | 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Shipped |
 | 5 | Web console | Do all of the above from a browser instead of the API | Shipped |
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Shipped |
-| 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
-| 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
-| 9 | Ask a question | Ask in plain English and get an answer with its SQL, its sources, its assumptions and how far to trust it | Planned |
-| 10 | Turn an answer into a model | Promote an answer to tested dbt models in a pull request, with proof that the model returns the same number | Planned |
-| 11 | Dashboards as code | Keep answers as live dashboards, stored in the project's repository and reviewed like models | Planned |
-| 12 | Metrics and memory | Define a metric once, correct it once, and have every later answer use it | Planned |
-| 13 | Files and S3 | Ask questions of CSV, Parquet and JSON files with DuckDB, without a warehouse | Planned |
-| 14 | Use it from your own assistant | Reach the same questions, lineage and failures from your own LLM client through MCP | Planned |
+| 7 | Metric layer | See every metric in a project, what it is built on, and whether it can be trusted right now | Planned |
+| 8 | Connect any agent | Give Claude, ChatGPT, Cursor or your own agent the project's metrics through MCP, with a token, limits and a log of every question | Planned |
+| 9 | Grow the metric layer | When an agent asks for a metric nobody has defined, draft it as a tested pull request that a person merges | Planned |
+| 10 | Ask, for engineers | Research a question in the console with the same tools, its SQL and its sources shown | Planned |
+| 11 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
+| 12 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
+| 13 | Files and S3 | Define metrics on CSV, Parquet and JSON files with DuckDB, without a warehouse | Planned |
 
 What each milestone contains, and what comes after: [ROADMAP.md](ROADMAP.md).
 
@@ -207,14 +206,15 @@ DuckDB.
 
 ### Can my team use its own LLM with starfield?
 
-It will. The assistant in milestone 9 on the [roadmap](ROADMAP.md) uses the LLM provider and key
-your company chooses. Milestone 14 adds an MCP server, so a team can also reach starfield from the
-LLM client it already uses.
+Yes, that is the plan. Milestone 8 on the [roadmap](ROADMAP.md) adds an MCP server, so the
+assistant a team already uses (Claude, ChatGPT, Cursor or its own) can read the project's metrics,
+models and run results with a token the team controls. starfield does not call an LLM for it.
+The engineers' Ask in milestone 10 uses the LLM provider and key your company chooses.
 
 starfield already holds the context an assistant needs to be right rather than plausible: each
 project's manifest and lineage, run history, logs, the exact model or test that failed and why,
-and who owns what. An assistant works with the caller's own project roles. What it reads goes only
-to the provider you configure.
+and who owns what. With the metric layer (milestone 7), every number it hands an agent also says
+whether it can be trusted right now, and why not when it can't.
 
 ## What is in the repository
 
