@@ -30,7 +30,7 @@ credentials or runs.
 | 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | Shipped |
 | 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Shipped |
 | 5 | Web console | Do all of the above from a browser instead of the API | Shipped |
-| 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | In progress |
+| 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Shipped |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
 | 9 | Ask a question | Ask in plain English and get an answer with its SQL, its sources, its assumptions and how far to trust it | Planned |

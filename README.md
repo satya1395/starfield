@@ -43,8 +43,13 @@ Screens from the demo workspace. Each team sees only its own projects.
 **Table of contents**
 
 - [Project focus](#project-focus)
+- [Principles](#principles)
+- [Requirements](#requirements)
+- [Getting started](#getting-started)
 - [Status](#status)
 - [FAQ](#faq)
+- [What is in the repository](#what-is-in-the-repository)
+- [Docs](#docs)
 - [How this is built](#how-this-is-built)
 - [Contributing](#contributing)
 - [License](#license)
@@ -79,10 +84,80 @@ consistent: a platform team, or the first data engineer who will become one.
 starfield runs dbt and nothing else. It is not a general workflow orchestrator; if a pipeline
 needs steps beyond dbt, run starfield jobs from your orchestrator or trigger them from CI.
 
-## Status
+## Principles
 
-starfield is being published milestone by milestone, backend first, so each part can be
-read and run on its own. The table shows what is in the repository today.
+- **Teams kept apart by the database, not by convention.** Every request runs in a transaction
+  on a database role that row-level security applies to, with the workspace set for that
+  transaction only. A forgotten `where` returns no rows instead of another team's. See
+  [docs/SECURITY.md](docs/SECURITY.md) and `apps/api/src/db.ts`.
+- **One container per run.** Each run gets a fresh task, pinned to its image and destroyed
+  afterwards. Runner authentication is scoped to that one run, so a runner executing one team's
+  project cannot report on another's. See [docs/code-map/runs.md](docs/code-map/runs.md).
+- **Upgrades that do not interrupt work in flight.** Schema changes are expand then contract,
+  the runner protocol is versioned and refused at claim rather than mid-run, and images are
+  promoted by digest. See [docs/RELEASES.md](docs/RELEASES.md).
+- **Credentials never reach the browser.** Connections store secret references; the API
+  resolves a warehouse profile when a run is claimed and hands it to the one task that needs it.
+- **A dbt version pinned per project.** Upgrading the platform never moves a project to a new
+  dbt version; the owning team chooses when.
+- **Screens that load what they show.** Live views poll responses under 500 bytes and summaries
+  are SQL aggregates, so a screen's cost does not grow with run history.
+
+## Requirements
+
+starfield is tested with:
+
+| | Version |
+|---|---|
+| Node.js (API and console) | 22 |
+| Python (runner) | 3.12 |
+| PostgreSQL (metadata database) | 16 |
+| dbt Core | 1.9, 1.10, 1.11, 1.12 (each project pins its line; 1.12 is the default) |
+| Warehouses | Snowflake, BigQuery, Databricks, Redshift, Postgres, DuckDB / MotherDuck |
+| Cloud for production installs | AWS (ECS Fargate, CloudFront, Secrets Manager), deployed with CDK |
+
+Sign-in uses WorkOS, and GitHub access uses a GitHub App you create. Other secret stores, login
+providers and databases are on the [roadmap](ROADMAP.md).
+
+## Getting started
+
+Run the whole stack on your machine. It needs Node 22, Docker, and Python 3.12 for the runner.
+
+```bash
+corepack enable            # provides pnpm
+pnpm install
+docker compose up -d       # Postgres 16 on :5433
+cp .env.example .env
+pnpm db:migrate && pnpm db:seed
+pnpm dev                   # console on :5173, API on :8787
+```
+
+Open http://localhost:5173 and use the dev login. The seed creates a workspace with a sample
+project. To execute a run, start a runner in a second terminal; it uses the DuckDB example
+project in `examples/`, so no warehouse account is needed:
+
+```bash
+python3 -m venv apps/runner/.venv && apps/runner/.venv/bin/pip install -e "apps/runner[dev]"
+pnpm dev:runner
+```
+
+Then press **Run now** on the `local_build` job.
+
+Other commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm storybook`,
+`pnpm verify` (all four checks).
+
+Notes:
+
+- API tests run only against `TEST_DATABASE_URL` and skip without it. Stop any local runner before
+  `pnpm test`: the protocol test claims its own run.
+- Seeded historical runs show sample content; runs executed by a runner show real models, tests,
+  sources and artifacts.
+- For one team only, create a single workspace. A mode that hides workspaces altogether is on the
+  [roadmap](ROADMAP.md).
+- Deploying to AWS needs your own account, domain, WorkOS application and GitHub App. The
+  hostnames in the docs are placeholders (`example.com`). See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+## Status
 
 | # | Milestone | What you can do when it ships | Status |
 |---|---|---|---|
@@ -91,7 +166,7 @@ read and run on its own. The table shows what is in the repository today.
 | 3 | Running dbt | Run `dbt build` on demand or on a schedule and see the result of every model and test | Shipped |
 | 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Shipped |
 | 5 | Web console | Do all of the above from a browser instead of the API | Shipped |
-| 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | In progress |
+| 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Shipped |
 | 7 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
 | 8 | More choices of infrastructure | Use your own secret store, login provider and Postgres | Planned |
 | 9 | Ask a question | Ask in plain English and get an answer with its SQL, its sources, its assumptions and how far to trust it | Planned |
@@ -140,6 +215,30 @@ starfield already holds the context an assistant needs to be right rather than p
 project's manifest and lineage, run history, logs, the exact model or test that failed and why,
 and who owns what. An assistant works with the caller's own project roles. What it reads goes only
 to the provider you configure.
+
+## What is in the repository
+
+| Part | What it is |
+|---|---|
+| `apps/web` | Console: Vite + React 19, TanStack Router and Query, Tailwind v4 |
+| `apps/api` | Hono on Node 22: HTTP API, sessions, runner protocol, scheduler, alert engine |
+| `apps/runner` | Python runner that executes dbt in a one-shot container per run |
+| `packages/db` | Drizzle schema and Postgres migrations, including row-level security |
+| `packages/contracts` | zod schemas shared by the API and the console; OpenAPI is generated from them |
+| `packages/ui` | Design tokens and components, with Storybook |
+| `infra/cdk` | AWS CDK: network, ECS Fargate, CloudFront, WAF, alarms, GitHub OIDC deploys |
+
+## Docs
+
+- [docs/DECISIONS.md](docs/DECISIONS.md): the problem, the options weighed, what it costs to run.
+- [ROADMAP.md](ROADMAP.md): milestones, status, and what comes after 1.0.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit.
+- [docs/SECURITY.md](docs/SECURITY.md): security posture, row-level security, runner authentication.
+- [docs/RELEASES.md](docs/RELEASES.md): the release model.
+- [docs/OPERATIONS.md](docs/OPERATIONS.md): stages, stacks, deploying, secrets, cost, observability.
+- [docs/GITHUB-APP.md](docs/GITHUB-APP.md): reaching your GitHub organization through an App.
+- [docs/code-map/](docs/code-map/): how each flow works in code, with links to the functions.
+- [docs/generated/](docs/generated/): schema, API routes and module graph, generated from the code.
 
 ## How this is built
 

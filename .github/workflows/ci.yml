@@ -91,6 +91,23 @@ jobs:
           branch: ci-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Build
         run: pnpm build
+      # The web bundle has no stage-specific config (the API is same-origin /api): built once
+      # here and promoted as is, like the images below.
+      - name: Keep the web bundle for promotion
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-${{ github.sha }}
+          path: apps/web/dist
+          if-no-files-found: error
+      - name: Synthesize CDK stacks (dev + prod + dedicated)
+        run: |
+          pnpm --filter @starfield/cdk exec cdk synth --quiet -c stage=dev
+          pnpm --filter @starfield/cdk exec cdk synth --quiet -c stage=prod
+          pnpm --filter @starfield/cdk exec cdk synth --quiet -c stage=dedicated
+        env:
+          CDK_DEFAULT_ACCOUNT: "123456789012"
+          CDK_DEFAULT_REGION: us-west-2
 
 
   # Security checks on every pull request and push: secrets in the history, dependencies with
@@ -129,6 +146,112 @@ jobs:
         with:
           fail-on-severity: moderate
 
+  # Builds the API and runner images once per commit on main and pushes them to the shared ECR
+  # repositories (starfield-shared-ecr) tagged with the SHA. Every stage deploys the digests
+  # recorded here (`-c imageDigest.api=… -c imageDigest.runner=…`), never a rebuild.
+  images:
+    # Only where an AWS deploy role is configured (repository variable DEPLOY_ENABLED=true).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Secret AWS_ROLE_ARN: the dev ci stack's deploy role, which may push to the repositories.
+    environment: dev
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      api_digest: ${{ steps.digests.outputs.api_digest }}
+      runner_digest: ${{ steps.digests.outputs.runner_digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-west-2
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      # Tags are immutable, so a re-run of this job for the same commit reuses what it pushed.
+      - name: Look for images already pushed for this commit
+        id: pushed
+        run: |
+          for name in api runner; do
+            digest=$(aws ecr describe-images --repository-name "starfield/$name" \
+              --image-ids imageTag="$GITHUB_SHA" \
+              --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
+            if [ "$digest" = "None" ]; then digest=""; fi
+            echo "$name=$digest" >> "$GITHUB_OUTPUT"
+          done
+      # linux/amd64 like the stacks' Platform.LINUX_AMD64. No provenance/SBOM attestations: the
+      # digest is then the image manifest itself, as with the CDK-built images.
+      - name: Build and push the API image
+        id: api
+        if: steps.pushed.outputs.api == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.ecr.outputs.registry }}/starfield/api:${{ github.sha }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+      - name: Build and push the runner image
+        id: runner
+        if: steps.pushed.outputs.runner == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/runner/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.ecr.outputs.registry }}/starfield/runner:${{ github.sha }}
+          cache-from: type=gha,scope=runner
+          cache-to: type=gha,scope=runner,mode=max
+      - name: Record the digests
+        id: digests
+        env:
+          API_DIGEST: ${{ steps.api.outputs.digest || steps.pushed.outputs.api }}
+          RUNNER_DIGEST: ${{ steps.runner.outputs.digest || steps.pushed.outputs.runner }}
+        run: |
+          if [ -z "$API_DIGEST" ] || [ -z "$RUNNER_DIGEST" ]; then
+            echo "::error::missing image digest (api='$API_DIGEST' runner='$RUNNER_DIGEST')"
+            exit 1
+          fi
+          echo "api_digest=$API_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "runner_digest=$RUNNER_DIGEST" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Images for $GITHUB_SHA"
+            echo
+            echo "| Repository | Digest |"
+            echo "|---|---|"
+            echo "| starfield/api | \`$API_DIGEST\` |"
+            echo "| starfield/runner | \`$RUNNER_DIGEST\` |"
+            echo
+            echo "Deploy with \`-c imageDigest.api=$API_DIGEST -c imageDigest.runner=$RUNNER_DIGEST\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+      # release.yml reads this, not the job outputs above: a `workflow_run` job cannot see another
+      # workflow's job outputs, and the staging promotion needs the digests of an older commit.
+      - name: Write images.json
+        env:
+          API_DIGEST: ${{ steps.digests.outputs.api_digest }}
+          RUNNER_DIGEST: ${{ steps.digests.outputs.runner_digest }}
+        run: |
+          printf '{"sha":"%s","api":"%s","runner":"%s"}\n' \
+            "$GITHUB_SHA" "$API_DIGEST" "$RUNNER_DIGEST" > images.json
+          cat images.json
+      - name: Keep the digests for promotion
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-${{ github.sha }}
+          path: images.json
+          if-no-files-found: error
 
   runner:
     runs-on: ubuntu-latest

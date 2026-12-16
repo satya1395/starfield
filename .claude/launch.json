@@ -1,0 +1,45 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@starfield/api", "dev"],
+      "port": 8787
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@starfield/web", "dev"],
+      "port": 5173
+    },
+    {
+      "name": "storybook",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "@starfield/ui",
+        "exec",
+        "storybook",
+        "dev",
+        "-p",
+        "6006",
+        "--ci",
+        "--no-open"
+      ],
+      "port": 6006
+    },
+    {
+      "name": "runner",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["dev:runner"],
+      "port": 0
+    },
+    {
+      "name": "web-mock",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["VITE_API_MOCK=true", "pnpm", "--filter", "@starfield/web", "dev"],
+      "port": 5173
+    }
+  ]
+}
