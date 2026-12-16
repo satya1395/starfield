@@ -438,7 +438,7 @@ export function useActiveRuns(workspace: string, project: string, env: string) {
   const previous = useRef(running);
   useEffect(() => {
     if (previous.current > 0 && running === 0) {
-      for (const key of ["runs", "home", "jobs"])
+      for (const key of ["runs", "home", "jobs", "metrics"])
         qc.invalidateQueries({ queryKey: [key, workspace, project] });
     }
     previous.current = running;

@@ -21,7 +21,7 @@ import {
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useOpenModel } from "@/features/lineage/nav";
 import { useProjectNav } from "@/features/shell/useProjectNav";
-import { metricsQuery } from "@/lib/api/queries";
+import { metricsQuery, useActiveRuns } from "@/lib/api/queries";
 import { metricLabel, metricStatus } from "@/lib/status";
 import { useUrlFilter } from "@/lib/useUrlFilter";
 import { MetricPanel } from "./MetricPanel";
@@ -75,6 +75,9 @@ export function MetricsPage({
   onSearch: (patch: { status?: MetricsFilter; q?: string; metric?: string | null }) => void;
 }) {
   const { data } = useSuspenseQuery(metricsQuery(workspace, project, env));
+  // Health changes when a run finishes: watch the small active-runs endpoint, which refetches the
+  // list and an open panel ("metrics" keys) once the last run in flight is done.
+  useActiveRuns(workspace, project, env);
   const go = useProjectNav(workspace, project);
   const openModel = useOpenModel(workspace, project);
   const [q, setQ] = useUrlFilter(urlQ, (next) => onSearch({ q: next }));

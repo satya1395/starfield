@@ -102,4 +102,15 @@ describe("MetricsPage", () => {
     expect(screen.getByText("No run in Staging yet")).toBeInTheDocument();
     expect(screen.getAllByText("No runs").length).toBe(6);
   });
+
+  it("shows nothing built in the panel of an environment that never ran", async () => {
+    renderMetrics({ env: "staging", metric: "gross_sales" });
+    const panel = await screen.findByRole("dialog", { name: "Gross sales" });
+    expect(
+      await within(panel).findByText("orders has never built successfully in Staging."),
+    ).toBeInTheDocument();
+    expect(within(panel).getByText("no freshness check yet")).toBeInTheDocument();
+    expect(within(panel).getAllByText("not built in this environment yet")).toHaveLength(3);
+    expect(within(panel).queryByText(/tests pass/)).not.toBeInTheDocument();
+  });
 });

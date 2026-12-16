@@ -353,6 +353,115 @@ describe("metrics", () => {
     expect(step?.problems).toEqual([{ test: "stg_payments", status: "fail", rows: 3 }]);
   });
 
+  it("keeps the run history of a metric whose models left the graph", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    await getSystemDb()
+      .insert(schema.metrics)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        name: "gone_metric",
+        models: ["model.acme_analytics.gone"],
+      });
+    const body = (await (await call(`${base}/metrics`)).json()) as MetricList;
+    const gone = body.metrics.find((m) => m.name === "gone_metric");
+    expect(gone?.health.state).toBe("broken");
+    expect(gone?.history.length).toBeGreaterThan(0);
+    expect(new Set(gone?.history.map((p) => p.state))).toEqual(new Set(["broken"]));
+    // Alone, as on its panel, it reads no node at all.
+    const detail = (await (await call(`${base}/metrics/gone_metric`)).json()) as MetricDetail;
+    expect(detail.history).toEqual(gone?.history);
+    await getSystemDb()
+      .delete(schema.metrics)
+      .where(
+        and(eq(schema.metrics.projectId, ids.project), eq(schema.metrics.name, "gone_metric")),
+      );
+  });
+
+  it("reads a source's last load in the selected environment only", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    const source = "source.acme_analytics.stripe.payments";
+    await db.insert(schema.models).values({
+      workspaceId: ids.workspace,
+      projectId: ids.project,
+      name: "stripe.payments",
+      uniqueId: source,
+      materialization: "source",
+    });
+    // The trimmed manifest has no sources block, so ingestion dropped this edge; put it back.
+    await db
+      .update(schema.models)
+      .set({ upstream: [source] })
+      .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, "stg_payments")));
+    const shared = new Date("2026-12-09T05:48:00.000Z");
+    await db.insert(schema.sources).values({
+      workspaceId: ids.workspace,
+      projectId: ids.project,
+      name: "stripe.payments",
+      loader: "Fivetran",
+      lastLoadedAt: shared,
+    });
+    const step = async (env: string) => {
+      const detail = (await (
+        await call(`${base}/metrics/gross_sales?env=${env}`)
+      ).json()) as MetricDetail;
+      return detail.lineage.find((s) => s.name === "stripe.payments");
+    };
+    // Production contributes to lineage: the project's freshness is its freshness.
+    expect((await step("prod"))?.loadedAt).toBe(shared.toISOString());
+    // Staging does not, and has checked nothing itself.
+    await db
+      .update(schema.environments)
+      .set({ contributesToLineage: false })
+      .where(
+        and(
+          eq(schema.environments.projectId, ids.project),
+          eq(schema.environments.slug, "staging"),
+        ),
+      );
+    expect((await step("staging"))?.loadedAt).toBeNull();
+    // Once staging checks freshness, it shows its own load.
+    const [staging] = await db
+      .select({ id: schema.environments.id })
+      .from(schema.environments)
+      .where(
+        and(
+          eq(schema.environments.projectId, ids.project),
+          eq(schema.environments.slug, "staging"),
+        ),
+      );
+    const [run] = await db
+      .insert(schema.runs)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        number: 50,
+        jobName: "Freshness",
+        environmentId: staging?.id as string,
+        status: "succeeded",
+        kind: "manual",
+        trigger: "Manual · metrics test",
+        commands: ["dbt source freshness"],
+        result: "",
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      })
+      .returning();
+    const own = new Date("2026-12-10T07:00:00.000Z");
+    await db.insert(schema.runResults).values({
+      workspaceId: ids.workspace,
+      runId: run?.id as string,
+      step: 1,
+      uniqueId: source,
+      type: "source",
+      name: "stripe.payments",
+      status: "pass",
+      maxLoadedAt: own,
+    });
+    expect((await step("staging"))?.loadedAt).toBe(own.toISOString());
+  });
+
   it("answers 404 for a metric or an environment that does not exist", async (ctx) => {
     if (!reachable) return ctx.skip();
     expect((await call(`${base}/metrics/nope`)).status).toBe(404);

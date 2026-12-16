@@ -6,7 +6,7 @@ import {
   type MetricRunRef,
   type NodeKind,
 } from "@starfield/contracts";
-import { and, desc, eq, gte, inArray, lt, lte, not, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, lte, not, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { type AppContext, requireProject, requireUser, requireWorkspace } from "../lib/context";
 import { notFound } from "../lib/http";
@@ -247,22 +247,27 @@ async function healthHistory(
     .reverse();
   const first = runs[0];
   const last = runs.at(-1);
-  if (first === undefined || last === undefined || nodeNames.length === 0) return out;
+  if (first === undefined || last === undefined) return out;
+  // A metric whose models left the graph reads nothing, and is broken after every run: keep the
+  // runs, so its strip says so instead of "No runs".
   const acc = await environmentState(scope, env.id, nodeNames, first);
   const rr = schema.runResults;
-  const rows = await db
-    .select(resultColumns)
-    .from(rr)
-    .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
-    .where(
-      and(
-        resultsIn(scope, env.id),
-        gte(schema.runs.number, first),
-        lte(schema.runs.number, last),
-        inArray(rr.name, [...nodeNames, ...acc.testModel.keys()]),
-      ),
-    )
-    .orderBy(schema.runs.number, rr.step, rr.createdAt);
+  const rows =
+    nodeNames.length === 0
+      ? []
+      : await db
+          .select(resultColumns)
+          .from(rr)
+          .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
+          .where(
+            and(
+              resultsIn(scope, env.id),
+              gte(schema.runs.number, first),
+              lte(schema.runs.number, last),
+              inArray(rr.name, [...nodeNames, ...acc.testModel.keys()]),
+            ),
+          )
+          .orderBy(schema.runs.number, rr.step, rr.createdAt);
   let i = 0;
   for (const run of runs) {
     for (; i < rows.length && (rows[i] as ResultRow).number <= run; i++)
@@ -282,20 +287,50 @@ async function healthHistory(
   return out;
 }
 
-/** When each source upstream last loaded, as the project's latest freshness checks saw it. */
-async function sourceLoads(scope: Scope, names: string[]): Promise<Map<string, string>> {
-  if (names.length === 0) return new Map();
-  const rows = await getDb()
-    .select({ name: schema.sources.name, at: schema.sources.lastLoadedAt })
-    .from(schema.sources)
-    .where(
-      and(
-        eq(schema.sources.workspaceId, scope.workspaceId),
-        eq(schema.sources.projectId, scope.projectId),
-        inArray(schema.sources.name, names),
-      ),
-    );
-  return new Map(rows.filter((r) => r.at).map((r) => [r.name, iso(r.at as Date)]));
+/**
+ * When each source upstream last loaded, as the environment's own latest freshness checks saw it.
+ * The project's `sources` rows hold freshness written by the environments that contribute to
+ * lineage, so only those environments fall back to them; any other environment shows only what it
+ * checked itself.
+ */
+async function sourceLoads(
+  scope: Scope,
+  env: { id: string; contributesToLineage: boolean },
+  names: string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (names.length === 0) return out;
+  const rr = schema.runResults;
+  const [own, shared] = await Promise.all([
+    getDb()
+      .selectDistinctOn([rr.name], { name: rr.name, at: rr.maxLoadedAt })
+      .from(rr)
+      .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
+      .where(
+        and(
+          resultsIn(scope, env.id),
+          eq(rr.type, "source"),
+          inArray(rr.name, names),
+          isNotNull(rr.maxLoadedAt),
+        ),
+      )
+      .orderBy(rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
+    env.contributesToLineage
+      ? getDb()
+          .select({ name: schema.sources.name, at: schema.sources.lastLoadedAt })
+          .from(schema.sources)
+          .where(
+            and(
+              eq(schema.sources.workspaceId, scope.workspaceId),
+              eq(schema.sources.projectId, scope.projectId),
+              inArray(schema.sources.name, names),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+  for (const r of shared) if (r.at) out.set(r.name, iso(r.at));
+  for (const r of own) if (r.at) out.set(r.name, iso(r.at));
+  return out;
 }
 
 /** The scoped environment (`?env=`, production's slug `prod` by default). */
@@ -304,6 +339,7 @@ async function scopedEnvironment(scope: Scope, slug: string) {
     .select({
       id: schema.environments.id,
       slug: schema.environments.slug,
+      contributesToLineage: schema.environments.contributesToLineage,
       name: schema.environments.name,
     })
     .from(schema.environments)
@@ -423,6 +459,7 @@ export const metricRoutes = newRouter<Vars>()
         healthHistory(scope, env, [m], graph),
         sourceLoads(
           scope,
+          env,
           names.filter((n) => [...graph.values()].some((g) => g.name === n && g.kind === "source")),
         ),
       ]);

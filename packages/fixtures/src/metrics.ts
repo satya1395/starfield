@@ -263,7 +263,18 @@ export function metricDetail(name: string, env: string): MetricDetail | null {
     ...d,
     file: "models/marts/metrics.yml",
     environment: { slug: env, name: environmentName(env) },
-    lineage: lineageOf(d),
+    // Nothing has run in another environment: no builds, no tests, no freshness checks.
+    lineage:
+      env === "prod"
+        ? lineageOf(d)
+        : lineageOf(d).map((step) => ({
+            ...step,
+            status: "unknown" as const,
+            at: null,
+            loadedAt: null,
+            tests: { passed: 0, warned: 0, failed: 0 },
+            problems: [],
+          })),
   };
 }
 
