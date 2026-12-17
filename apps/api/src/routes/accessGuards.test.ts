@@ -356,13 +356,15 @@ describe("projects and environments", () => {
     expect((await owner.call(api("/projects/p-main/home"))).status).toBe(200);
   });
 
-  it("refuses API tokens until they can authenticate", async () => {
+  it("creates only tokens that can authenticate", async () => {
     if (!reachable) return;
+    // A project token needs a scope a route accepts (metrics:read); nothing else is stored.
     const project = await owner.call(api("/projects/p-main/settings/actions"), {
       method: "POST",
       body: { action: "create_token", tokenName: "ci" },
     });
-    expect(project.status).toBe(501);
+    expect(project.status).toBe(400);
+    // No route accepts a workspace token yet.
     const workspace = await owner.call(api("/settings/actions"), {
       method: "POST",
       body: { action: "create_token", tokenName: "ci" },

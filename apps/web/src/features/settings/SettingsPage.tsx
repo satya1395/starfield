@@ -1,4 +1,10 @@
-import { type ProjectSettingsPage as Data, DBT_LINE_ORDER } from "@starfield/contracts";
+import {
+  type ProjectSettingsPage as Data,
+  DBT_LINE_ORDER,
+  MCP_PATH,
+  PROJECT_TOKEN_SCOPES,
+  TOKEN_EXPIRY_DAYS,
+} from "@starfield/contracts";
 import {
   Badge,
   Button,
@@ -31,7 +37,6 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/features/shared/Avatar";
 import { MemberPicker, TeamPicker } from "@/features/shared/pickers";
-import { TokensNotAcceptedYet } from "@/features/shared/TokensNotAcceptedYet";
 import { useProjectNav } from "@/features/shell/useProjectNav";
 import {
   projectSettingsGeneralQuery,
@@ -528,12 +533,16 @@ function MembersTab({
   );
 }
 
+const mcpUrl = () => `${window.location.origin}${MCP_PATH}`;
+const claudeCommand = (token: string) =>
+  `claude mcp add --transport http starfield ${mcpUrl()} --header "Authorization: Bearer ${token}"`;
+
 function TokensTab({ workspace, project, act }: { workspace: string; project: string; act: Act }) {
   const { data } = useSuspenseQuery(projectSettingsTokensQuery(workspace, project));
   const [fresh, setFresh] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [scope, setScope] = useState("runs:write");
+  const [scope, setScope] = useState<string>(PROJECT_TOKEN_SCOPES[0]);
   const [expiryDays, setExpiryDays] = useState(90);
   return (
     <Card
@@ -560,6 +569,10 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
           <Button size="sm" onClick={() => setFresh(null)}>
             Done
           </Button>
+          <span className="basis-full text-xs text-fg-muted">
+            To connect Claude Code:{" "}
+            <code className="break-all font-mono">{claudeCommand(fresh)}</code>
+          </span>
         </div>
       ) : null}
       <ul className="divide-y divide-border-subtle">
@@ -572,7 +585,12 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
               <span className="font-medium">{t.name}</span>
               <span className="font-mono text-xs text-fg-subtle">{t.prefix}</span>
             </span>
-            <span className="font-mono text-xs">{t.scope}</span>
+            <span className="flex flex-col">
+              <span className="font-mono text-xs">{t.scope}</span>
+              {(PROJECT_TOKEN_SCOPES as readonly string[]).includes(t.scope) ? null : (
+                <span className="text-xs text-fg-subtle">not accepted by any route</span>
+              )}
+            </span>
             <span className="text-fg-muted">{t.lastUsed}</span>
             <span className="text-fg-muted">{t.expires}</span>
             <span className="text-right">
@@ -591,7 +609,12 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
           </li>
         ))}
       </ul>
-      <TokensNotAcceptedYet />
+      <p className="border-t border-border-subtle px-4 py-3 text-xs text-fg-muted">
+        A <span className="font-mono">metrics:read</span> token lets an agent read this project's
+        metrics, their definitions and whether each can be trusted right now, through the MCP server
+        at <span className="font-mono">{mcpUrl()}</span>. Every question it asks is in the audit
+        log.
+      </p>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent
           title="Create API token"
@@ -632,7 +655,7 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
                 <Input
                   id={id}
                   value={name}
-                  placeholder="e.g. Airflow trigger"
+                  placeholder="e.g. Release checker"
                   onChange={(e) => setName(e.target.value)}
                 />
               )}
@@ -640,7 +663,7 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
             <Field label="Scope">
               {() => (
                 <div className="flex flex-wrap gap-1.5">
-                  {["runs:write", "artifacts:read", "jobs:write"].map((s) => (
+                  {PROJECT_TOKEN_SCOPES.map((s) => (
                     <Chip key={s} mono selected={scope === s} onClick={() => setScope(s)}>
                       {s}
                     </Chip>
@@ -651,7 +674,7 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
             <Field label="Expires in">
               {() => (
                 <div className="flex gap-1.5">
-                  {[30, 90, 365].map((d) => (
+                  {TOKEN_EXPIRY_DAYS.map((d) => (
                     <Chip key={d} mono selected={expiryDays === d} onClick={() => setExpiryDays(d)}>
                       {d}d
                     </Chip>

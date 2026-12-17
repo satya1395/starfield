@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "api_tokens_hash_idx" ON "api_tokens" USING btree ("hash") WHERE "api_tokens"."hash" <> '';

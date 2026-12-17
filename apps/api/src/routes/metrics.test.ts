@@ -611,3 +611,206 @@ describe("metric health alerts", () => {
     );
   });
 });
+
+describe("API tokens and the MCP server", () => {
+  let token = "";
+  const mcp = (body: unknown, headers: Record<string, string> = {}, bearer = token) =>
+    app.request("/api/mcp", {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: {
+        "content-type": "application/json",
+        ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+        ...headers,
+      },
+    });
+  let seq = 0;
+  const rpc = async (method: string, params?: unknown) => {
+    const res = await mcp({ jsonrpc: "2.0", id: ++seq, method, params });
+    expect(res.status).toBe(200);
+    return (await res.json()) as {
+      result?: { structuredContent?: Record<string, unknown>; isError?: boolean } & Record<
+        string,
+        unknown
+      >;
+      error?: { code: number; message: string };
+    };
+  };
+  const tool = async (name: string, args: unknown = {}) =>
+    (await rpc("tools/call", { name, arguments: args })).result;
+  const settings = (body: unknown) => call(`${base}/settings/actions`, { method: "POST", body });
+  const tokenRow = async () =>
+    (
+      await getSystemDb()
+        .select()
+        .from(schema.apiTokens)
+        .where(eq(schema.apiTokens.hash, createHash("sha256").update(token).digest("hex")))
+    )[0];
+
+  it("creates a metrics:read token, shown once and stored as a hash", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    expect(
+      (
+        await settings({
+          action: "create_token",
+          tokenName: "Release checker",
+          tokenScope: "runs:write",
+          tokenExpiryDays: 90,
+        })
+      ).status,
+    ).toBe(400);
+    const res = await settings({
+      action: "create_token",
+      tokenName: "Release checker",
+      tokenScope: "metrics:read",
+      tokenExpiryDays: 90,
+    });
+    expect(res.status).toBe(200);
+    token = ((await res.json()) as { token: string }).token;
+    expect(token).toMatch(/^sfp_[A-Za-z0-9_-]{43}$/);
+    const row = await tokenRow();
+    expect(row).toEqual(
+      expect.objectContaining({
+        name: "Release checker",
+        scope: "metrics:read",
+        prefix: `${token.slice(0, 10)}…`,
+        projectId: ids.project,
+        lastUsedAt: null,
+      }),
+    );
+    expect(JSON.stringify(row)).not.toContain(token);
+    const tab = (await (await call(`${base}/settings/tokens`)).json()) as {
+      tokens: { name: string; prefix: string }[];
+    };
+    expect(JSON.stringify(tab)).not.toContain(token);
+    expect(tab.tokens.find((t) => t.name === "Release checker")?.prefix).toBe(row?.prefix);
+  });
+
+  it("speaks MCP and answers with the health the Metrics page shows", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const init = await rpc("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    });
+    expect(init.result).toEqual(
+      expect.objectContaining({
+        protocolVersion: "2025-06-18",
+        capabilities: { tools: { listChanged: false } },
+        instructions: expect.stringContaining("old_data"),
+      }),
+    );
+    expect((await mcp({ jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
+    const listed = (await rpc("tools/list")).result as { tools: { name: string }[] };
+    expect(listed.tools.map((t) => t.name)).toEqual(["list_metrics", "read_metric"]);
+
+    const page = (await (await call(`${base}/metrics?env=prod`)).json()) as MetricList;
+    const listMetrics = (await tool("list_metrics"))?.structuredContent as {
+      environment: { slug: string };
+      metrics: { name: string; health: Record<string, unknown>; url: string }[];
+    };
+    expect(listMetrics.environment.slug).toBe("prod");
+    expect(listMetrics.metrics.map((m) => [m.name, m.health.state])).toEqual(
+      page.metrics.map((m) => [m.name, m.health.state]),
+    );
+    const gross = listMetrics.metrics.find((m) => m.name === "gross_sales");
+    const pageGross = page.metrics.find((m) => m.name === "gross_sales");
+    expect(gross?.health).toEqual({ ...pageGross?.health, guidance: expect.any(String) });
+    expect(gross?.url).toMatch(/\/w\/metrics-test\/p\/shop\/metrics\?env=prod&metric=gross_sales$/);
+
+    const read = (await tool("read_metric", { name: "new_customers" }))?.structuredContent as {
+      definition: { formula: string; owner: string };
+      health: { state: string; guidance: string };
+      lineage: unknown[];
+    };
+    const detail = (await (await call(`${base}/metrics/new_customers`)).json()) as MetricDetail;
+    expect(read.definition).toEqual(
+      expect.objectContaining({ formula: "count(distinct customer_id)", owner: "Growth" }),
+    );
+    expect(read.health.state).toBe(detail.health.state);
+    expect(read.lineage).toEqual(detail.lineage);
+    if (detail.health.state === "old_data")
+      expect(read.health.guidance).toMatch(/^Do not present this as current/);
+
+    const staging = (await tool("list_metrics", { environment: "staging" }))?.structuredContent as {
+      environment: { slug: string };
+    };
+    expect(staging.environment.slug).toBe("staging");
+
+    // Mistakes are answers the agent can read, not protocol failures.
+    const noEnv = await tool("list_metrics", { environment: "qa" });
+    expect(noEnv?.isError).toBe(true);
+    expect(JSON.stringify(noEnv?.structuredContent)).toContain("prod, staging");
+    const noMetric = await tool("read_metric", { name: "nope" });
+    expect(noMetric?.isError).toBe(true);
+    expect((await rpc("tools/call", { name: "read_metric", arguments: {} })).error?.code).toBe(
+      -32602,
+    );
+    expect((await rpc("resources/list")).error?.code).toBe(-32601);
+
+    // Every question is in the audit log under the token's name, and the token was seen.
+    const audit = await getSystemDb()
+      .select({ text: schema.auditEvents.text, source: schema.auditEvents.source })
+      .from(schema.auditEvents)
+      .where(
+        and(
+          eq(schema.auditEvents.workspaceId, ids.workspace),
+          eq(schema.auditEvents.actorLabel, "API token Release checker"),
+        ),
+      );
+    expect(audit.map((a) => a.text)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^list_metrics in Production: \d+ metrics, \d+ not healthy$/),
+        `read_metric new_customers in Production: ${detail.health.state}`,
+        "read_metric nope in Production: no such metric",
+        expect.stringMatching(/^list_metrics: No environment "qa"\./),
+        expect.stringMatching(/^read_metric: invalid arguments \(name /),
+      ]),
+    );
+    expect(new Set(audit.map((a) => a.source))).toEqual(new Set(["MCP"]));
+    expect((await tokenRow())?.lastUsedAt).toBeInstanceOf(Date);
+  });
+
+  it("refuses requests without a working token of the right scope", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
+    const none = await mcp(ping, {}, "");
+    expect(none.status).toBe(401);
+    expect(none.headers.get("www-authenticate")).toMatch(/^Bearer /);
+    expect((await mcp(ping, {}, `sfp_${"x".repeat(43)}`)).status).toBe(401);
+    // A browser on another site cannot use a token it holds.
+    expect((await mcp(ping, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await mcp(ping)).status).toBe(200);
+    expect((await app.request("/api/mcp")).status).toBe(405);
+
+    // A token without the scope is refused with 403.
+    const other = `sfp_${randomBytes(32).toString("base64url")}`;
+    await getSystemDb()
+      .insert(schema.apiTokens)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        name: "Runs only",
+        prefix: other.slice(0, 10),
+        hash: createHash("sha256").update(other).digest("hex"),
+        scope: "runs:write",
+      });
+    expect((await mcp(ping, {}, other)).status).toBe(403);
+
+    // An expired token stops working...
+    const row = await tokenRow();
+    await getSystemDb()
+      .update(schema.apiTokens)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(schema.apiTokens.id, row?.id as string));
+    expect((await mcp(ping)).status).toBe(401);
+    await getSystemDb()
+      .update(schema.apiTokens)
+      .set({ expiresAt: new Date(Date.now() + 86_400_000) })
+      .where(eq(schema.apiTokens.id, row?.id as string));
+    expect((await mcp(ping)).status).toBe(200);
+    // ...and so does a revoked one, at once.
+    expect((await settings({ action: "revoke_token", tokenId: row?.id })).status).toBe(200);
+    expect((await mcp(ping)).status).toBe(401);
+  });
+});
