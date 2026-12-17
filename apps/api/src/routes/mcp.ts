@@ -1,0 +1,291 @@
+import { MCP_PATH, type MetricHealth, type MetricHealthState } from "@starfield/contracts";
+import { and, asc, eq } from "drizzle-orm";
+import type { Context } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { getDb, schema } from "../db";
+import { env } from "../env";
+import { type Refusal, requireApiToken, type TokenVars } from "../lib/apiTokens";
+import { readMetricDetail, readMetricList } from "../lib/metricReads";
+import { defineRoute, newRouter } from "../lib/openapi";
+
+/**
+ * The MCP server (Model Context Protocol, Streamable HTTP transport) that lets any agent read the
+ * project's metric layer with a project API token of scope `metrics:read`.
+ *
+ * Stateless: every POST carries one JSON-RPC message and gets one JSON answer; there is no
+ * session, and no server-sent event stream (GET answers 405, which the transport allows). The
+ * token picks the project, so tools take no workspace or project. Every tool call is written to
+ * the workspace's audit log, with the token's name and the health the answer carried.
+ */
+
+/** Newest first; an unknown version a client asks for gets the first. */
+const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS = `starfield holds this project's dbt metrics: their agreed definitions and whether each can be trusted right now.
+Prefer a metric here over writing your own SQL for the same number. Every metric comes with its health, worked out from the latest builds:
+- healthy: current and tested; present it normally.
+- test_warning: current; a test warned. Mention it if it matters to the question.
+- failed_test: current, but it includes rows that failed a test. Say so with the number.
+- old_data: a build behind it failed, so it is only true up to an earlier build. Never present it as today's figure; say which build it is true up to.
+- broken: it has no trustworthy build. Do not use it; say why.
+Each metric's \`guidance\` says this in one sentence for its own state.`;
+
+const GUIDANCE: Record<MetricHealthState, (h: MetricHealth) => string> = {
+  healthy: () => "Current and tested: present it normally.",
+  test_warning: (h) => `Current, but a test warned: ${h.reason ?? ""} Mention it if it matters.`,
+  failed_test: (h) =>
+    `Current, but it includes rows that failed a test: ${h.reason ?? ""} Say so when you give it.`,
+  old_data: (h) =>
+    `Do not present this as current. It is only true up to run #${h.trueUpTo?.number ?? "?"}${
+      h.trueUpTo ? ` (${h.trueUpTo.at})` : ""
+    } because ${h.reason ?? "a later build failed."}`,
+  broken: (h) => `Do not use this metric: ${h.reason ?? "it has no trustworthy build."}`,
+};
+
+const withGuidance = (h: MetricHealth) => ({ ...h, guidance: GUIDANCE[h.state](h) });
+
+const environmentArg = {
+  type: "string",
+  description:
+    "Environment slug, such as prod or staging. Defaults to prod (production). Health differs per environment.",
+};
+
+const TOOLS = [
+  {
+    name: "list_metrics",
+    title: "List metrics",
+    description:
+      "Every metric defined in the project, worst health first: its name, label, description, type, the models it is built on, and its health in the environment with one sentence of guidance on how to present it.",
+    inputSchema: { type: "object", properties: { environment: environmentArg } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "read_metric",
+    title: "Read a metric",
+    description:
+      "One metric's agreed definition (formula, filter, time dimension, dimensions, inputs, owner and file), its health in the environment with guidance, its health after each of the last runs, and its lineage from sources to the metric with the state of each step.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The metric's name, as list_metrics gives it." },
+        environment: environmentArg,
+      },
+      required: ["name"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+] as const;
+
+const ListArgs = z.object({ environment: z.string().min(1).default("prod") });
+const ReadArgs = ListArgs.extend({ name: z.string().min(1) });
+
+const Message = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.union([z.string(), z.number()]).nullable().optional(),
+  method: z.string(),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+type Id = string | number | null;
+const rpcError = (c: Context, id: Id, code: number, message: string, status = 200) =>
+  c.json({ jsonrpc: "2.0", id, error: { code, message } }, status as 200);
+
+/** 401 and 403 with the header OAuth-style clients look for; the sentence names no token. */
+const refuse = (c: Context, r: Refusal) =>
+  c.json({ message: r.message }, r.status, {
+    "WWW-Authenticate": `Bearer realm="starfield", error="${r.status === 401 ? "invalid_token" : "insufficient_scope"}"`,
+  });
+
+/** A tool's answer: the JSON as text for any client, and as structured content for those that read it. */
+const toolResult = (value: unknown, isError = false) => ({
+  content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+  structuredContent: value,
+  isError,
+});
+
+class ToolError extends Error {}
+
+type TokenContext = Context<{ Variables: TokenVars }>;
+
+async function audit(c: TokenContext, text: string) {
+  const token = c.get("token");
+  await getDb()
+    .insert(schema.auditEvents)
+    .values({
+      workspaceId: token.workspaceId,
+      actorLabel: `API token ${token.name}`,
+      tag: "AGENT",
+      text,
+      projectSlug: c.get("project").slug,
+      source: "MCP",
+    });
+}
+
+/** The environment's slug and name, or a tool error that lists the ones there are. */
+async function environmentNamed(c: TokenContext, slug: string) {
+  const p = c.get("project");
+  const rows = await getDb()
+    .select({ slug: schema.environments.slug, name: schema.environments.name })
+    .from(schema.environments)
+    .where(
+      and(
+        eq(schema.environments.workspaceId, p.workspaceId),
+        eq(schema.environments.projectId, p.id),
+      ),
+    )
+    .orderBy(asc(schema.environments.slug));
+  const found = rows.find((r) => r.slug === slug);
+  if (!found)
+    throw new ToolError(
+      `No environment "${slug}". This project's environments: ${rows.map((r) => r.slug).join(", ")}.`,
+    );
+  return found;
+}
+
+async function callTool(c: TokenContext, name: string, args: unknown) {
+  const p = c.get("project");
+  const scope = { workspaceId: p.workspaceId, projectId: p.id };
+  const metricUrl = (envSlug: string, metric: string) =>
+    `${env.PUBLIC_ORIGIN}/w/${c.get("workspace").slug}/p/${p.slug}/metrics?${new URLSearchParams({ env: envSlug, metric })}`;
+  switch (name) {
+    case "list_metrics": {
+      const a = ListArgs.parse(args ?? {});
+      const environment = await environmentNamed(c, a.environment);
+      const list = await readMetricList(scope, environment.slug);
+      const unhealthy = list.metrics.filter((m) => m.health.state !== "healthy").length;
+      await audit(
+        c,
+        `list_metrics in ${environment.name}: ${list.metrics.length} metrics, ${unhealthy} not healthy`,
+      );
+      return {
+        project: p.name,
+        environment: list.environment,
+        lastRun: list.lastRun,
+        counts: list.counts,
+        metrics: list.metrics.map((m) => ({
+          name: m.name,
+          label: m.label,
+          description: m.description,
+          type: m.type,
+          builtOn: m.models,
+          health: withGuidance(m.health),
+          url: metricUrl(environment.slug, m.name),
+        })),
+      };
+    }
+    case "read_metric": {
+      const a = ReadArgs.parse(args ?? {});
+      const environment = await environmentNamed(c, a.environment);
+      const m = await readMetricDetail(scope, environment.slug, a.name);
+      if (!m) {
+        await audit(c, `read_metric ${a.name} in ${environment.name}: no such metric`);
+        throw new ToolError(`No metric named "${a.name}". Call list_metrics for the names.`);
+      }
+      await audit(c, `read_metric ${m.name} in ${environment.name}: ${m.health.state}`);
+      return {
+        name: m.name,
+        label: m.label,
+        description: m.description,
+        environment: m.environment,
+        definition: {
+          type: m.type,
+          formula: m.formula,
+          filter: m.filter,
+          timeDimension: m.timeDimension,
+          dimensions: m.dimensions,
+          inputs: m.inputs,
+          builtOn: m.models,
+          owner: m.owner,
+          file: m.file,
+        },
+        health: withGuidance(m.health),
+        history: m.history,
+        lineage: m.lineage,
+        url: metricUrl(environment.slug, m.name),
+      };
+    }
+    default:
+      throw new ToolError(`Unknown tool "${name}".`);
+  }
+}
+
+/** A browser on another site must not drive the server with a token it holds (DNS rebinding). */
+function originAllowed(origin: string | undefined) {
+  if (!origin) return true;
+  return origin === env.WEB_ORIGIN || origin === env.PUBLIC_ORIGIN;
+}
+
+const guard = requireApiToken("metrics:read", refuse);
+
+export const mcpRoutes = newRouter<TokenVars>()
+  .openapi(
+    defineRoute("post", MCP_PATH, {
+      tags: ["metrics"],
+      summary: "MCP server: one JSON-RPC message per request, with a project API token",
+      guard,
+    }),
+    async (c) => {
+      if (!originAllowed(c.req.header("origin")))
+        return c.json({ message: "Requests from this origin are not allowed" }, 403);
+      const version = c.req.header("mcp-protocol-version");
+      if (version && !PROTOCOL_VERSIONS.includes(version))
+        return rpcError(c, null, -32600, `Unsupported MCP-Protocol-Version ${version}`, 400);
+      let raw: unknown;
+      try {
+        raw = await c.req.json();
+      } catch {
+        return rpcError(c, null, -32700, "Parse error", 400);
+      }
+      const parsed = Message.safeParse(raw);
+      if (!parsed.success)
+        return rpcError(c, null, -32600, "Expected one JSON-RPC 2.0 request", 400);
+      const msg = parsed.data;
+      // A notification (no id) gets no answer.
+      if (msg.id === undefined) return c.body(null, 202);
+      const id = msg.id;
+      const result = (value: unknown) => c.json({ jsonrpc: "2.0", id, result: value });
+      switch (msg.method) {
+        case "initialize": {
+          const asked = String(msg.params?.protocolVersion ?? "");
+          return result({
+            protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
+            capabilities: { tools: { listChanged: false } },
+            serverInfo: { name: "starfield", title: "starfield metrics", version: "1.0.0" },
+            instructions: INSTRUCTIONS,
+          });
+        }
+        case "ping":
+          return result({});
+        case "tools/list":
+          return result({ tools: TOOLS });
+        case "tools/call": {
+          const name = String(msg.params?.name ?? "");
+          try {
+            return result(toolResult(await callTool(c, name, msg.params?.arguments)));
+          } catch (e) {
+            if (e instanceof ToolError) return result(toolResult({ error: e.message }, true));
+            if (e instanceof z.ZodError)
+              return rpcError(
+                c,
+                id,
+                -32602,
+                `Invalid arguments for ${name}: ${e.issues.map((i) => `${i.path.join(".") || "arguments"} ${i.message}`).join("; ")}`,
+              );
+            if (e instanceof HTTPException && e.status === 404)
+              return result(toolResult({ error: e.message }, true));
+            throw e;
+          }
+        }
+        default:
+          return rpcError(c, id, -32601, `Method not found: ${msg.method}`);
+      }
+    },
+  )
+  .openapi(
+    defineRoute("get", MCP_PATH, {
+      tags: ["metrics"],
+      summary: "MCP server: no event stream is offered (405)",
+    }),
+    (c) => c.body(null, 405, { Allow: "POST" }),
+  );

@@ -5,6 +5,7 @@ import {
   EnvironmentsAction,
   EnvironmentsPage,
   HomeSummary,
+  PROJECT_TOKEN_SCOPES,
   ProjectBadges,
   ProjectSettingsAction,
   ProjectSettingsGeneralTab,
@@ -13,10 +14,12 @@ import {
   ProjectSettingsTokensTab,
   RepositoryPage,
   RepositorySettings,
+  TOKEN_EXPIRY_DAYS,
 } from "@starfield/contracts";
 import { minutes } from "@starfield/fixtures";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
+import { mintApiToken } from "../lib/apiTokens";
 import { connectionAllowedFor } from "../lib/connections";
 import { queueConnectionTest } from "../lib/connectionTests";
 import {
@@ -28,7 +31,7 @@ import {
   requireWorkspace,
 } from "../lib/context";
 import { freshnessOf, type SourceAge } from "../lib/freshness";
-import { badRequest, notFound, notImplemented } from "../lib/http";
+import { badRequest, notFound } from "../lib/http";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { assertCanAddEnvironment, SAMPLE_SECRET } from "../lib/plan";
 import { ago } from "../lib/time";
@@ -782,20 +785,53 @@ export const projectSettingsRoutes = newRouter<Vars>()
               .set({ prefs: { ...membership.prefs, [body.key]: Boolean(body.value) } })
               .where(eq(schema.memberships.id, membership.id));
           break;
-        case "create_token":
-          // Tokens would be shown once but could never authenticate: no request path reads them
-          // yet. Refuse until token authentication ships (ROADMAP, milestone 7).
-          throw notImplemented(
-            "API tokens are not available yet. They are planned; see the roadmap.",
-          );
-        case "revoke_token":
-          if (body.tokenId)
-            await db
-              .delete(schema.apiTokens)
-              .where(
-                and(eq(schema.apiTokens.projectId, p.id), eq(schema.apiTokens.id, body.tokenId)),
-              );
+        case "create_token": {
+          // Only scopes a route accepts: a token that could never authenticate is not offered.
+          const scope = PROJECT_TOKEN_SCOPES.find((s) => s === body.tokenScope);
+          if (!scope) throw badRequest(`Scope must be one of ${PROJECT_TOKEN_SCOPES.join(", ")}`);
+          const name = body.tokenName?.trim() ?? "";
+          if (!name) throw badRequest("Give the token a name");
+          const days = body.tokenExpiryDays ?? 90;
+          if (!(TOKEN_EXPIRY_DAYS as readonly number[]).includes(days))
+            throw badRequest(`Expiry must be one of ${TOKEN_EXPIRY_DAYS.join(", ")} days`);
+          const minted = mintApiToken();
+          await db.insert(schema.apiTokens).values({
+            workspaceId: workspace.id,
+            projectId: p.id,
+            name,
+            prefix: minted.prefix,
+            hash: minted.hash,
+            scope,
+            expiresAt: new Date(Date.now() + days * 86_400_000),
+          });
+          await db.insert(schema.auditEvents).values({
+            workspaceId: workspace.id,
+            actorUserId: user.id,
+            actorLabel: user.name,
+            tag: "TOKEN",
+            text: `Created API token ${name} (${scope}, ${days} days)`,
+            projectSlug: p.slug,
+          });
+          // Shown once: only the hash is kept.
+          return c.json({ ok: true, token: minted.token });
+        }
+        case "revoke_token": {
+          if (!body.tokenId) break;
+          const revoked = await db
+            .delete(schema.apiTokens)
+            .where(and(eq(schema.apiTokens.projectId, p.id), eq(schema.apiTokens.id, body.tokenId)))
+            .returning({ name: schema.apiTokens.name });
+          if (revoked[0])
+            await db.insert(schema.auditEvents).values({
+              workspaceId: workspace.id,
+              actorUserId: user.id,
+              actorLabel: user.name,
+              tag: "TOKEN",
+              text: `Revoked API token ${revoked[0].name}`,
+              projectSlug: p.slug,
+            });
           break;
+        }
         case "pause":
         case "resume":
           await db

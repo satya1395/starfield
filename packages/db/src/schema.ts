@@ -782,7 +782,11 @@ export const apiTokens = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("api_tokens_workspace_idx").on(t.workspaceId)],
+  (t) => [
+    index("api_tokens_workspace_idx").on(t.workspaceId),
+    // Authentication looks a token up by its hash; seeded and legacy rows have none.
+    uniqueIndex("api_tokens_hash_idx").on(t.hash).where(sql`${t.hash} <> ''`),
+  ],
 );
 
 export const invites = pgTable(

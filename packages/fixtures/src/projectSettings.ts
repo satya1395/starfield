@@ -356,14 +356,14 @@ export function projectSettingsAction(body: ProjectSettingsAction): {
         notifications[body.key as keyof typeof notifications] = Boolean(body.value);
       break;
     case "create_token": {
-      const token = `dbtp_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+      const token = `sfp_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
       tokens = [
         ...tokens,
         {
           id: `tok_${tokSeq++}`,
           name: body.tokenName?.trim() || "New token",
-          prefix: `${token.slice(0, 9)}…`,
-          scope: body.tokenScope ?? "runs:write",
+          prefix: `${token.slice(0, 10)}…`,
+          scope: body.tokenScope ?? "metrics:read",
           lastUsed: "never",
           expires: `in ${body.tokenExpiryDays ?? 90} days`,
         },

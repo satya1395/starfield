@@ -38,7 +38,7 @@ credentials or runs.
 | 5 | Web console | Do all of the above from a browser instead of the API | Shipped |
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Shipped |
 | 7 | Metric layer | See every metric in a project, what it is built on, and whether it can be trusted right now; get alerted when it cannot | Shipped |
-| 8 | Connect any agent | Give Claude, ChatGPT, Cursor or your own agent the project's metrics, their health and then their values through MCP, with a token, limits and a log of every question | Planned |
+| 8 | Connect any agent | Give Claude, ChatGPT, Cursor or your own agent the project's metrics, their health and then their values through MCP, with a token, limits and a log of every question | In progress |
 | 9 | Ask, for engineers | Research a question in the console with the same tools, and turn an answer worth keeping into a metric, checked to return the same number | Planned |
 | 10 | Grow the metric layer | When an agent asks for a metric nobody has defined, draft it as a tested pull request that a person merges | Planned |
 | 11 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
@@ -162,7 +162,7 @@ Throughout:
 - **API tokens** for a project or a workspace, with a scope (metrics; models and lineage; runs),
   an expiry, and a name such as "Release checker". They are checked on every request, and turning
   one off works at once.
-- **An MCP server** at `/mcp` that authenticates with those tokens. Its tools:
+- **An MCP server** at `/api/mcp` that authenticates with those tokens. Its tools:
   - `list_metrics`, `read_metric`: each metric's definition, its health, the build it is true up
     to and, when it is not healthy, why;
   - `query_metric`, once querying a metric (below) ships;

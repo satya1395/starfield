@@ -1705,6 +1705,17 @@ export const ProjectSettingsTokensTab = z.object({
 });
 export type ProjectSettingsTokensTab = z.infer<typeof ProjectSettingsTokensTab>;
 
+/**
+ * Scopes a project API token can be created with: only those a route accepts. `metrics:read`
+ * reads the project's metrics, their definitions and health, through the MCP server.
+ */
+export const PROJECT_TOKEN_SCOPES = ["metrics:read"] as const;
+export type ProjectTokenScope = (typeof PROJECT_TOKEN_SCOPES)[number];
+/** Lifetimes a token can be created with, in days. */
+export const TOKEN_EXPIRY_DAYS = [30, 90, 365] as const;
+/** Where the MCP server answers, on the console's own origin. */
+export const MCP_PATH = "/api/mcp";
+
 export const ProjectSettingsAction = z.object({
   action: z.enum([
     "save_general",

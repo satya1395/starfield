@@ -206,9 +206,17 @@ DuckDB.
 
 ### Can my team use its own LLM with starfield?
 
-Yes, that is the plan. Milestone 8 on the [roadmap](ROADMAP.md) adds an MCP server, so the
-assistant a team already uses (Claude, ChatGPT, Cursor or its own) can read the project's metrics,
-models and run results with a token the team controls. starfield does not call an LLM for it.
+Yes. starfield has an MCP server at `/api/mcp`, so the assistant a team already uses (Claude,
+ChatGPT, Cursor or its own) can read a project's metrics, their definitions and whether each can
+be trusted right now, with a project token the team controls (Settings, then Tokens, scope
+`metrics:read`). For Claude Code:
+
+```bash
+claude mcp add --transport http starfield https://<your-console>/api/mcp --header "Authorization: Bearer <token>"
+```
+
+Models and run results follow (milestone 8 on the [roadmap](ROADMAP.md)). starfield does not
+call an LLM for it.
 The engineers' Ask in milestone 9 uses the LLM provider and key your company chooses.
 
 starfield already holds the context an assistant needs to be right rather than plausible: each

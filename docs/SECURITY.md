@@ -222,6 +222,7 @@ request, already returns in one page.
 |---|---|---|
 | `/api/workspaces/:workspace/**` | the resolved workspace | app role, RLS |
 | `/api/runner/runs/:id/**` (after token check) | the run's workspace, set from the row | app role, RLS |
+| `/api/mcp` (after token check) | the token's workspace, set from the `api_tokens` row | app role, RLS |
 | `/api/runner/claim` | cross-tenant by nature (the queue) | owner |
 | session lookup, WorkOS callback, invites | pre-tenant | owner |
 | scheduler, alert evaluation, GitHub webhook | iterate workspaces; set the tenant per unit of work | owner for the scan, app role inside each unit |
@@ -310,6 +311,28 @@ trial, without a code change or a deploy.
 
 Operating both, and the rules operators work to: [OPERATIONS.md, "Operations
 console"](OPERATIONS.md#operations-console).
+
+## API tokens
+
+Agents read a project through the MCP server at `/api/mcp` with a **project API token**, never a
+session cookie.
+
+- **Created by a project admin**, in Settings, then Tokens. It is shown once. The database keeps its SHA-256 and a
+  display prefix, never the token. Only scopes a route accepts can be chosen: today `metrics:read`.
+  Every token expires (30, 90 or 365 days).
+- **Checked on every request.** The hash is looked up on the owner pool, the one read that finds
+  the tenant. An unknown, expired or revoked token is refused with 401, and a token of another scope or for
+  an archived project with 403. Everything after that runs in `withTenant` for the token's workspace, so RLS
+  fences it like a browser request. The token's project is the only one it can read.
+- **Revoking deletes the row**, so the next request fails; there is no cache.
+- **A token is not a user.** It has no membership or role behind it. A user removed from the
+  workspace does not take the tokens they created with them; revoke them.
+- **Every MCP tool call is audited** in the workspace's audit log: the token's name, the tool, the
+  metric and environment, and the health the answer carried. Creating and revoking tokens are
+  audited too.
+- **Browsers on other sites are refused.** A request whose `Origin` is not the console's origin
+  gets 403, so a page cannot drive the server with a token it got hold of. MCP clients send no
+  `Origin`.
 
 ## Runner authentication
 

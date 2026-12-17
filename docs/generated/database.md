@@ -298,6 +298,8 @@ Unique: alert_rules_project_slug_idx
 | expires_at | timestamp with time zone | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |
 
+Unique: api_tokens_hash_idx
+
 ### artifacts
 
 | Column | Type | Null | Default | References |
