@@ -125,15 +125,19 @@ export function resultsIn(scope: Scope, environmentId: string) {
   );
 }
 
+const FINISHED = ["succeeded", "warning", "failed", "cancelled"] as const;
+
 /**
  * The latest results in the environment for these nodes and the tests on them, and each node's
- * latest success: everything, or only what happened before run `beforeRun`.
+ * latest success: everything, or only what happened before run `beforeRun`; from every run, or
+ * with `finishedOnly` from finished runs alone.
  */
 export async function environmentState(
   scope: Scope,
   environmentId: string,
   nodeNames: string[],
   beforeRun?: number,
+  finishedOnly = false,
 ): Promise<Replay> {
   const db = getDb();
   const acc: Replay = { states: new Map(), tests: new Map(), testModel: new Map() };
@@ -153,6 +157,7 @@ export async function environmentState(
   const inEnvironment = and(
     resultsIn(scope, environmentId),
     beforeRun === undefined ? undefined : lt(schema.runs.number, beforeRun),
+    finishedOnly ? inArray(schema.runs.status, [...FINISHED]) : undefined,
   );
   const [good, latest] = await Promise.all([
     db
@@ -203,6 +208,11 @@ export interface MetricHealthChange {
  * Every metric's health in the environment before run `runNumber` and after it, replaying the
  * environment's results the way the Metrics page does. `ran` holds the names of the nodes and
  * tests the run reported.
+ *
+ * Only finished runs count, on both sides (the run itself has finished by the time it is
+ * evaluated). A run still going may yet change what it reported, and when it finishes it is
+ * evaluated on its own: counting it here could hide the change this run makes, so that neither
+ * run's evaluation sends for it.
  */
 export async function metricHealthAcross(
   scope: Scope,
@@ -230,8 +240,8 @@ export async function metricHealthAcross(
     graph,
   );
   const [before, after] = await Promise.all([
-    environmentState(scope, env.id, names, runNumber),
-    environmentState(scope, env.id, names, runNumber + 1),
+    environmentState(scope, env.id, names, runNumber, true),
+    environmentState(scope, env.id, names, runNumber + 1, true),
   ]);
   const health = (acc: Replay, models: string[]) =>
     metricHealth({

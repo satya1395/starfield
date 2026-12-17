@@ -125,9 +125,9 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     health is not stored: [`routes/metrics.ts`](../../apps/api/src/routes/metrics.ts#L1) works it out on each read
     with [`metricHealth`](../../apps/api/src/lib/metricLayer.ts#L337), from the scoped environment's latest
     `run_results` for the models it is built on, everything upstream of them, and the tests on them, read through
-    [`environmentState`](../../apps/api/src/lib/metricState.ts#L132). Its 14-run history replays the same results run
+    [`environmentState`](../../apps/api/src/lib/metricState.ts#L135). Its 14-run history replays the same results run
     by run, starting from the state before the first of those runs. Alert evaluation reads health the same way
-    ([`metricHealthAcross`](../../apps/api/src/lib/metricState.ts#L207), see
+    ([`metricHealthAcross`](../../apps/api/src/lib/metricState.ts#L217), see
     [jobs-scheduling-alerts.md](jobs-scheduling-alerts.md)).
 12. **Outcome and cancel.** A non-zero exit fails the step with a
     [`describe`](../../apps/runner/starfield_runner/results.py#L134) sub line; run totals use

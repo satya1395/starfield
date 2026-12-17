@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
 import { getSystemDb, schema } from "../db";
+import { setOutboundForTests } from "../lib/outbound";
 
 /**
  * Metrics against TEST_DATABASE_URL, in a workspace of their own. The example project's manifest
@@ -471,6 +472,19 @@ describe("metrics", () => {
 });
 
 describe("metric health alerts", () => {
+  /** What webhook channels were sent, recorded instead of dialled. */
+  const posted: Record<string, unknown>[] = [];
+  beforeAll(() =>
+    setOutboundForTests({
+      resolve: async () => [{ address: "93.184.215.14", family: 4 }],
+      send: async (req) => {
+        posted.push(JSON.parse(req.body));
+        return 200;
+      },
+    }),
+  );
+  afterAll(() => setOutboundForTests(null));
+
   /** Records a finished production run and returns what each rule delivered for it. */
   async function finished(number: number, nodes: unknown[], status: "succeeded" | "failed") {
     const runner = await heldRun(number);
@@ -496,12 +510,21 @@ describe("metric health alerts", () => {
   it("sends when a run leaves a metric unhealthy, and only on the change once per issue", async (ctx) => {
     if (!reachable) return ctx.skip();
     const db = getSystemDb();
-    await db.insert(schema.channels).values({
-      workspaceId: ids.workspace,
-      slug: "metric-alerts",
-      name: "metrics@acme.com",
-      kind: "email",
-    });
+    await db.insert(schema.channels).values([
+      {
+        workspaceId: ids.workspace,
+        slug: "metric-alerts",
+        name: "metrics@acme.com",
+        kind: "email",
+      },
+      {
+        workspaceId: ids.workspace,
+        slug: "metric-hook",
+        name: "Metric hook",
+        kind: "webhook",
+        target: "https://hooks.example.com/starfield",
+      },
+    ]);
     const rule = (slug: string, name: string, more: Record<string, unknown>) => ({
       workspaceId: ids.workspace,
       projectId: ids.project,
@@ -517,6 +540,7 @@ describe("metric health alerts", () => {
         severity: "any",
         throttle: "immediately",
         selector: "new_*",
+        channelIds: ["metric-alerts", "metric-hook"],
       }),
     ]);
 
@@ -540,6 +564,22 @@ describe("metric health alerts", () => {
     const first = await finished(61, broken, "failed");
     expect(first["Metric errors"]).toMatch(/ went from Healthy to Old data \(\+5 more\)$/);
     expect(first["New customers"]).toBe("new_customers went from Healthy to Old data");
+    // A webhook gets the metric's link and a key that stays the same from run to run, in the
+    // payload it always had: the link's wording is for chat tools only.
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toEqual({
+      id: "shop:new-customers:metric:prod:new_customers",
+      key: "shop:new-customers:metric:prod:new_customers",
+      severity: "error",
+      title: "new_customers went from Healthy to Old data",
+      body: "customers was skipped in run #61. True up to run #60. Nightly #61 · Production",
+      url: expect.stringMatching(
+        /\/w\/metrics-test\/p\/shop\/metrics\?env=prod&metric=new_customers$/,
+      ),
+      project: "Shop",
+      rule: "New customers",
+      sentAt: expect.any(String),
+    });
 
     // The same failure again: no change, so "once per issue" stays quiet; "immediately" repeats.
     expect(await finished(62, broken, "failed")).toEqual({
@@ -550,5 +590,24 @@ describe("metric health alerts", () => {
     expect(
       await finished(63, [result("model", "unrelated_model", "success")], "succeeded"),
     ).toEqual({});
+  });
+
+  it("compares with finished runs only, so a run still going cannot hide a change", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const healthy = [...MODELS.map((m) => result("model", m, "success")), ...tests("pass")];
+    const broken = [
+      result("model", "stg_orders", "error"),
+      result("model", "orders", "skipped"),
+      result("model", "customers", "skipped"),
+    ];
+    expect((await finished(64, healthy, "succeeded"))["Metric errors"]).toBeUndefined();
+    // Run 65 reports the failure but is still going when run 66 reports it too and finishes.
+    const running = await heldRun(65);
+    expect((await running("/results", JSON.stringify({ step: 1, nodes: broken }))).status).toBe(
+      200,
+    );
+    expect((await finished(66, broken, "failed"))["Metric errors"]).toMatch(
+      / went from Healthy to Old data \(\+5 more\)$/,
+    );
   });
 });
