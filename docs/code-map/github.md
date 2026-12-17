@@ -80,8 +80,8 @@ start routes share [`startFlow`](../../apps/api/src/routes/github.ts#L88); the c
    [`GetStartedPage`](../../apps/web/src/features/workspace/GetStartedPage.tsx#L101).
 
 **Wizard search and probe.** [`NewProjectWizard`](../../apps/web/src/features/workspace/NewProjectWizard.tsx#L68) calls
-[`githubReposQuery`](../../apps/web/src/lib/api/queries.ts#L1102), only once Get started says installed, and
-[`githubDbtProbeQuery`](../../apps/web/src/lib/api/queries.ts#L1113). On the API, both routes go through
+[`githubReposQuery`](../../apps/web/src/lib/api/queries.ts#L1107), only once Get started says installed, and
+[`githubDbtProbeQuery`](../../apps/web/src/lib/api/queries.ts#L1118). On the API, both routes go through
 [`installationOf`](../../apps/api/src/routes/github.ts#L59) (404 with no row, 409 when suspended).
 [`searchRepositories`](../../apps/api/src/lib/github.ts#L378) pages `/installation/repositories` (at most 5 pages of
 100) for `selected`, or uses `/search/repositories` with `org:` or `user:` for `all`.
@@ -163,12 +163,12 @@ repository, `checks: write`.
 
 | Where | What | Written by |
 |---|---|---|
-| [`github_installations`](../../packages/db/src/schema.ts#L919) | PK `installation_id` (GitHub's id, so one workspace per installation); `workspace_id`, `account_login`, `account_type`, `repository_selection`, `repository_count`, `suspended_at`, `connected_by` | setup callback (insert/upsert, deletes the workspace's other rows); `installation` webhook (patch; `deleted` removes it); `installation_repositories` (count) |
+| [`github_installations`](../../packages/db/src/schema.ts#L926) | PK `installation_id` (GitHub's id, so one workspace per installation); `workspace_id`, `account_login`, `account_type`, `repository_selection`, `repository_count`, `suspended_at`, `connected_by` | setup callback (insert/upsert, deletes the workspace's other rows); `installation` webhook (patch; `deleted` removes it); `installation_repositories` (count) |
 | [`projects`](../../packages/db/src/schema.ts#L194) `.installation_id`, `.github_disconnected_at` | the installation to mint clone and check tokens from; set when the repository left the installation | project create; setup re-link; `installation` `deleted` (nulls id, sets disconnected); `installation_repositories` removed/added |
 | `projects.repo_full_name`, `repo_branch`, `repo_subdirectory` | what webhooks match on and what the runner clones | wizard; Repository page ([`PUT …/repository/settings`](../../apps/api/src/routes/projectSettings.ts#L447)) |
-| [`runs`](../../packages/db/src/schema.ts#L338) `.kind`, `.git_sha`, `.pr_number`, `.check_run_id`, `.check_head_sha` | `ci`/`merge` run identity and the check to PATCH | `createRun`, `openCheck` |
-| [`environments`](../../packages/db/src/schema.ts#L252) kind `ci` | schema template with `{number}`, `contributes_to_lineage=false` | project create, from wizard input |
-| [`repositories`](../../packages/db/src/schema.ts#L709) `.deliveries` | last 20 webhook outcomes per project | `recordDelivery` |
+| [`runs`](../../packages/db/src/schema.ts#L343) `.kind`, `.git_sha`, `.pr_number`, `.check_run_id`, `.check_head_sha` | `ci`/`merge` run identity and the check to PATCH | `createRun`, `openCheck` |
+| [`environments`](../../packages/db/src/schema.ts#L257) kind `ci` | schema template with `{number}`, `contributes_to_lineage=false` | project create, from wizard input |
+| [`repositories`](../../packages/db/src/schema.ts#L714) `.deliveries` | last 20 webhook outcomes per project | `recordDelivery` |
 | `starfield_gh_state` cookie | signed state, path `/api/github`, 10 min | `startFlow`; deleted by the callback |
 | process memory [`tokens`](../../apps/api/src/lib/github.ts#L187) | installation tokens keyed `installationId:JSON(scope)`, reused until 60 s before expiry | [`installationToken`](../../apps/api/src/lib/github.ts#L196); cleared per installation by [`forgetInstallationTokens`](../../apps/api/src/lib/github.ts#L232) on any `installation` event |
 

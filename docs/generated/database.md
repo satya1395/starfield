@@ -270,6 +270,7 @@ erDiagram
 | environment_name | text | null |  |  |
 | outcome | text |  |  |  |
 | warned | boolean |  | `false` |  |
+| held | boolean |  | `false` |  |
 | detail | text | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |
 
@@ -709,6 +710,7 @@ Unique: project_env_vars_key_idx
 | scheduler_paused | boolean |  | `false` |  |
 | last_synced_at | timestamp with time zone | null |  |  |
 | sample | boolean |  | `false` |  |
+| agent_rule | jsonb | null |  |  |
 | installation_id | bigint | null |  |  |
 | github_disconnected_at | timestamp with time zone | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |

@@ -175,10 +175,11 @@ Throughout:
   build it is true up to, and, when it is not healthy, why. It comes after the tools above: an
   agent can already write SQL, and what it lacks first is which numbers are safe to use and what
   they mean.
-- **A rule for unhealthy metrics**, set per project for each state. By default *Test warning*,
+- **A rule for unhealthy metrics**, set per project for each state on the Agents page. By default *Test warning*,
   *Failed test* and *Old data* are sent with a warning, and *Broken* is held back. A warning tells
   the agent what to tell its user ("do not present this as today's figure", or "this includes 214
-  rows that failed a test") and where to look.
+  rows that failed a test") and where to look. A held-back metric is still listed, with its state and reason
+  but no definition or figure, so the agent can say why it cannot answer.
 - **An Agents page**: connect an agent with the copy-paste setup for Claude Code, Claude, ChatGPT,
   Cursor or any MCP client, see that it connected, and see each agent's owner, scope, questions and
   last use. The Metrics page shows how often agents asked for each metric.

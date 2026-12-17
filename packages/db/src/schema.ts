@@ -218,6 +218,11 @@ export const projects = pgTable(
      */
     sample: boolean("sample").notNull().default(false),
     /**
+     * What agents get for each metric state that is not healthy (contracts' AgentRule). Null:
+     * the defaults (send with a warning, hold Broken back).
+     */
+    agentRule: jsonb("agent_rule").$type<Record<string, string>>(),
+    /**
      * The GitHub installation a run's clone token is minted from (docs/GITHUB-APP.md); null for
      * a local checkout, the sample or a seeded repository.
      */
@@ -819,6 +824,8 @@ export const agentQuestions = pgTable(
     outcome: text("outcome").notNull(),
     /** The answer carried at least one metric that is not healthy. */
     warned: boolean("warned").notNull().default(false),
+    /** The metric was held back by the project's rule. */
+    held: boolean("held").notNull().default(false),
     /** list_metrics: "8 metrics, 6 not healthy"; an error's message. */
     detail: text("detail"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

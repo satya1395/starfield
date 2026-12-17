@@ -9,6 +9,8 @@ const search = projectSearch.extend({
   agent: z.string().optional(),
   /** The connect drawer is open. The token it shows is never in the URL. */
   connect: z.boolean().optional(),
+  /** The drawer that changes what agents get for metrics that are not healthy. */
+  rule: z.boolean().optional(),
 });
 
 export const Route = createFileRoute("/w/$workspace/p/$project/agents")({
@@ -25,12 +27,19 @@ export const Route = createFileRoute("/w/$workspace/p/$project/agents")({
         project={project}
         agent={s.agent ?? null}
         connect={s.connect ?? false}
+        rule={s.rule ?? false}
         onSearch={(patch) =>
           navigate({
             search: (prev) => {
               const agent = "agent" in patch ? patch.agent : prev.agent;
               const connect = "connect" in patch ? patch.connect : prev.connect;
-              return { env: prev.env, agent: agent || undefined, connect: connect || undefined };
+              const rule = "rule" in patch ? patch.rule : prev.rule;
+              return {
+                env: prev.env,
+                agent: agent || undefined,
+                connect: connect || undefined,
+                rule: rule || undefined,
+              };
             },
             replace: true,
           })

@@ -21,6 +21,7 @@ import { agentsQuery, settingsActionKey } from "@/lib/api/queries";
 import { relativeTime } from "@/lib/github";
 import { metricLabel, metricStatus } from "@/lib/status";
 import { AgentPanel } from "./AgentPanel";
+import { HeldBack, RuleCard, RuleDrawer } from "./AgentRule";
 import { ConnectAgent } from "./ConnectAgent";
 import { CLIENT_LABEL, mcpUrl } from "./connect";
 
@@ -65,7 +66,17 @@ export function Answer({ q }: { q: AgentQuestion }) {
         {q.detail ? <span className="text-xs text-fg-subtle">{q.detail}</span> : null}
       </span>
     );
-  return <StatusBadge status={outcomeStatus[q.outcome]}>{metricLabel[q.outcome]}</StatusBadge>;
+  const badge = (
+    <StatusBadge status={outcomeStatus[q.outcome]}>{metricLabel[q.outcome]}</StatusBadge>
+  );
+  return q.held ? (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {badge}
+      <HeldBack />
+    </span>
+  ) : (
+    badge
+  );
 }
 
 export function AgentsPage({
@@ -73,13 +84,16 @@ export function AgentsPage({
   project,
   agent,
   connect,
+  rule,
   onSearch,
 }: {
   workspace: string;
   project: string;
   agent: string | null;
   connect: boolean;
-  onSearch: (patch: { agent?: string | null; connect?: boolean }) => void;
+  /** The drawer that changes what agents get for metrics that are not healthy. */
+  rule: boolean;
+  onSearch: (patch: { agent?: string | null; connect?: boolean; rule?: boolean }) => void;
 }) {
   const { data } = useSuspenseQuery(agentsQuery(workspace, project));
   const creating = useIsMutating({ mutationKey: settingsActionKey(workspace, project) }) > 0;
@@ -121,6 +135,16 @@ export function AgentsPage({
             project={project}
             agent={agent}
             onRevoked={() => onSearch({ agent: null })}
+          />
+        ) : null}
+      </Drawer>
+      <Drawer open={rule} onOpenChange={(o) => !o && onSearch({ rule: false })}>
+        {rule ? (
+          <RuleDrawer
+            workspace={workspace}
+            project={project}
+            rule={data.rule}
+            onDone={() => onSearch({ rule: false })}
           />
         ) : null}
       </Drawer>
@@ -215,6 +239,7 @@ export function AgentsPage({
           <span className="font-mono">read_metric</span>
         </span>
       </div>
+      <RuleCard rule={data.rule} onChange={() => onSearch({ rule: true })} />
       <Card title="Connected agents" meta={data.agents.length || null}>
         {data.agents.length === 0 ? (
           <p className="px-4 py-3 text-sm text-fg-muted">

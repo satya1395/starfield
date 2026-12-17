@@ -1,4 +1,9 @@
-import type { MetricHealthState, MetricSummary } from "@starfield/contracts";
+import {
+  DEFAULT_AGENT_RULE,
+  isHeldBack,
+  type MetricHealthState,
+  type MetricSummary,
+} from "@starfield/contracts";
 import {
   BarStrip,
   Button,
@@ -19,6 +24,7 @@ import {
   Toolbar,
 } from "@starfield/ui";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { HeldBack } from "@/features/agents/AgentRule";
 import { useOpenModel } from "@/features/lineage/nav";
 import { useProjectNav } from "@/features/shell/useProjectNav";
 import { metricsQuery, useActiveRuns } from "@/lib/api/queries";
@@ -54,6 +60,29 @@ export function HealthStrip({
         title: `#${p.run} · ${metricLabel[p.state]}`,
       }))}
     />
+  );
+}
+
+/** How often agents asked for a metric here in 7 days, and whether the rule holds it back now. */
+function AgentsAsked({
+  asked,
+  held,
+}: {
+  asked: { questions: number; agents: number } | undefined;
+  held: boolean;
+}) {
+  if (!asked && !held) return <span className="text-fg-subtle">—</span>;
+  return (
+    <span className="flex flex-col items-end gap-0.5">
+      <span className="font-medium tabular-nums">{asked?.questions ?? 0}</span>
+      {held ? (
+        <HeldBack />
+      ) : asked ? (
+        <span className="text-xs text-fg-subtle">
+          {asked.agents} {asked.agents === 1 ? "agent" : "agents"}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -210,6 +239,7 @@ export function MetricsPage({
                 <TableHead>Metric</TableHead>
                 <TableHead className="w-[160px]">Built on</TableHead>
                 <TableHead className="w-[320px]">Now</TableHead>
+                <TableHead className="w-[130px] text-right">Agents, 7 days</TableHead>
                 <TableHead className="w-[120px]">Last runs</TableHead>
               </TableRow>
             </TableHeader>
@@ -245,6 +275,12 @@ export function MetricsPage({
                         <span className="text-xs text-fg-subtle">{m.health.reason}</span>
                       ) : null}
                     </span>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <AgentsAsked
+                      asked={data.agents?.[m.name]}
+                      held={isHeldBack(data.agentRule ?? DEFAULT_AGENT_RULE, m.health.state)}
+                    />
                   </TableCell>
                   <TableCell>
                     <HealthStrip metric={m} />
