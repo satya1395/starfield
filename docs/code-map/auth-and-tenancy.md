@@ -146,14 +146,16 @@ sequenceDiagram
       hash up on the system pool joined to its project and workspace
       ([`tokenFor`](../../apps/api/src/lib/apiTokens.ts#L41)), and refuses an unknown, expired or revoked token with 401,
       a token of another scope or an archived project with 403. It then sets `c.var.token`, `project` and `workspace`,
-      runs the rest of the request in `withTenant(token.workspaceId)`, and writes `last_used_at` at most once a minute.
+      runs the rest of the request in `withTenant(token.workspaceId)`, and writes `last_used_at` at most once a minute, in a short transaction of its own committed first, so no row
+      lock on the token is held while the request's reads run (a revoke never waits on them).
       A token belongs to the project, not to a user: there is no membership or project role behind it.
     - *MCP.* [`POST /api/mcp`](../../apps/api/src/routes/mcp.ts#L223) is under `/api/*` so CloudFront sends it to the
       API. It is stateless Streamable HTTP: one JSON-RPC message per POST, a JSON answer, 202 for a notification, and
       405 for GET (no event stream). It refuses a browser `Origin` other than the console's. Tools `list_metrics` and
       `read_metric` read through [`lib/metricReads.ts`](../../apps/api/src/lib/metricReads.ts#L1), the same reads as
-      the Metrics screen, and add a sentence of guidance per health state. Every tool call writes an audit row (tag
-      `AGENT`, source `MCP`, actor `API token <name>`).
+      the Metrics screen, and add a sentence of guidance per health state. Every tool call writes an audit row at the
+      `tools/call` boundary, failures included (unknown environment or metric, invalid arguments, unknown tool): tag
+      `AGENT`, source `MCP`, actor `API token <name>`.
 
 ### Front door (before a tenant exists)
 
@@ -308,7 +310,7 @@ the `tenant` policy like the rest of the `workspaces` row.
   `tags: ["staff"], internal: true`; read on `getSystemDb()` with an explicit column list, write an audit row for the
   workspace it touched, and add a case to [`staff.test.ts`](../../apps/api/src/routes/staff.test.ts#L44)'s `ROUTES`
   so the door cases cover it.
-- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L146) that
+- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L157) that
   reads only through the token's `project` and writes one `audit` line; if it needs a new scope, add it to
   `PROJECT_TOKEN_SCOPES` and guard its route with `requireApiToken(scope, …)`.
 - **Change session lifetime or cookie flags**: [`session.ts`](../../apps/api/src/auth/session.ts#L8) only; update the

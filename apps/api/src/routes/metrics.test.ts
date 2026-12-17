@@ -763,6 +763,8 @@ describe("API tokens and the MCP server", () => {
         expect.stringMatching(/^list_metrics in Production: \d+ metrics, \d+ not healthy$/),
         `read_metric new_customers in Production: ${detail.health.state}`,
         "read_metric nope in Production: no such metric",
+        expect.stringMatching(/^list_metrics: No environment "qa"\./),
+        expect.stringMatching(/^read_metric: invalid arguments \(name /),
       ]),
     );
     expect(new Set(audit.map((a) => a.source))).toEqual(new Set(["MCP"]));

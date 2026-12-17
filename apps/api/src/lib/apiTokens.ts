@@ -76,6 +76,8 @@ export const requireApiToken =
     c.set("token", found.token);
     c.set("project", found.project);
     c.set("workspace", found.workspace);
+    // In its own short transaction, committed before the request's work starts: the row lock it
+    // takes must not be held while a slow read runs, or other calls and a revoke would wait on it.
     await withTenant(found.workspace.id, async () => {
       const now = new Date();
       await getDb()
@@ -84,12 +86,13 @@ export const requireApiToken =
         .where(
           and(
             eq(schema.apiTokens.id, found.token.id),
+            eq(schema.apiTokens.workspaceId, found.workspace.id),
             or(
               isNull(schema.apiTokens.lastUsedAt),
               lt(schema.apiTokens.lastUsedAt, new Date(now.getTime() - LAST_USED_EVERY_MS)),
             ),
           ),
         );
-      await next();
     });
+    await withTenant(found.workspace.id, () => next());
   };

@@ -104,7 +104,18 @@ const toolResult = (value: unknown, isError = false) => ({
   isError,
 });
 
-class ToolError extends Error {}
+/** A mistake the agent can read and correct; `line` is what the audit log says about it. */
+class ToolError extends Error {
+  constructor(
+    message: string,
+    readonly line?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** A tool's answer and the audit line that records it. */
+type Answer = { value: unknown; line: string };
 
 type TokenContext = Context<{ Variables: TokenVars }>;
 
@@ -143,7 +154,7 @@ async function environmentNamed(c: TokenContext, slug: string) {
   return found;
 }
 
-async function callTool(c: TokenContext, name: string, args: unknown) {
+async function callTool(c: TokenContext, name: string, args: unknown): Promise<Answer> {
   const p = c.get("project");
   const scope = { workspaceId: p.workspaceId, projectId: p.id };
   const metricUrl = (envSlug: string, metric: string) =>
@@ -154,11 +165,7 @@ async function callTool(c: TokenContext, name: string, args: unknown) {
       const environment = await environmentNamed(c, a.environment);
       const list = await readMetricList(scope, environment.slug);
       const unhealthy = list.metrics.filter((m) => m.health.state !== "healthy").length;
-      await audit(
-        c,
-        `list_metrics in ${environment.name}: ${list.metrics.length} metrics, ${unhealthy} not healthy`,
-      );
-      return {
+      const value = {
         project: p.name,
         environment: list.environment,
         lastRun: list.lastRun,
@@ -173,17 +180,21 @@ async function callTool(c: TokenContext, name: string, args: unknown) {
           url: metricUrl(environment.slug, m.name),
         })),
       };
+      return {
+        value,
+        line: `list_metrics in ${environment.name}: ${list.metrics.length} metrics, ${unhealthy} not healthy`,
+      };
     }
     case "read_metric": {
       const a = ReadArgs.parse(args ?? {});
       const environment = await environmentNamed(c, a.environment);
       const m = await readMetricDetail(scope, environment.slug, a.name);
-      if (!m) {
-        await audit(c, `read_metric ${a.name} in ${environment.name}: no such metric`);
-        throw new ToolError(`No metric named "${a.name}". Call list_metrics for the names.`);
-      }
-      await audit(c, `read_metric ${m.name} in ${environment.name}: ${m.health.state}`);
-      return {
+      if (!m)
+        throw new ToolError(
+          `No metric named "${a.name}". Call list_metrics for the names.`,
+          `read_metric ${a.name} in ${environment.name}: no such metric`,
+        );
+      const value = {
         name: m.name,
         label: m.label,
         description: m.description,
@@ -204,6 +215,7 @@ async function callTool(c: TokenContext, name: string, args: unknown) {
         lineage: m.lineage,
         url: metricUrl(environment.slug, m.name),
       };
+      return { value, line: `read_metric ${m.name} in ${environment.name}: ${m.health.state}` };
     }
     default:
       throw new ToolError(`Unknown tool "${name}".`);
@@ -260,20 +272,28 @@ export const mcpRoutes = newRouter<TokenVars>()
         case "tools/list":
           return result({ tools: TOOLS });
         case "tools/call": {
+          // Every outcome is audited here, failures included, so the log holds every call.
           const name = String(msg.params?.name ?? "");
           try {
-            return result(toolResult(await callTool(c, name, msg.params?.arguments)));
+            const answer = await callTool(c, name, msg.params?.arguments);
+            await audit(c, answer.line);
+            return result(toolResult(answer.value));
           } catch (e) {
-            if (e instanceof ToolError) return result(toolResult({ error: e.message }, true));
-            if (e instanceof z.ZodError)
-              return rpcError(
-                c,
-                id,
-                -32602,
-                `Invalid arguments for ${name}: ${e.issues.map((i) => `${i.path.join(".") || "arguments"} ${i.message}`).join("; ")}`,
-              );
-            if (e instanceof HTTPException && e.status === 404)
+            if (e instanceof ToolError) {
+              await audit(c, e.line ?? `${name}: ${e.message}`);
               return result(toolResult({ error: e.message }, true));
+            }
+            if (e instanceof z.ZodError) {
+              const why = e.issues
+                .map((i) => `${i.path.join(".") || "arguments"} ${i.message}`)
+                .join("; ");
+              await audit(c, `${name}: invalid arguments (${why})`);
+              return rpcError(c, id, -32602, `Invalid arguments for ${name}: ${why}`);
+            }
+            if (e instanceof HTTPException && e.status === 404) {
+              await audit(c, `${name}: ${e.message}`);
+              return result(toolResult({ error: e.message }, true));
+            }
             throw e;
           }
         }
