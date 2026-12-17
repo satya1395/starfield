@@ -1,6 +1,8 @@
 import {
   AccessRequest,
   ActiveRuns,
+  AgentDetail,
+  AgentsPage,
   AlertRule,
   type AlertRuleInput,
   type AlertsAction,
@@ -648,6 +650,31 @@ export const metricsQuery = (workspace: string, project: string, env: string) =>
     queryFn: () => api(`${base(workspace, project)}/metrics?env=${env}`, MetricList),
   });
 
+export const agentsQuery = (workspace: string, project: string) =>
+  queryOptions({
+    queryKey: ["agents", workspace, project],
+    queryFn: () => api(`${base(workspace, project)}/agents`, AgentsPage),
+  });
+
+/**
+ * Loaded when an agent's panel opens. `waitForFirst` polls it every 3 s until the agent asks its
+ * first question: the connect drawer's "Waiting for its first question".
+ */
+export const agentDetailQuery = (
+  workspace: string,
+  project: string,
+  agent: string | null,
+  waitForFirst = false,
+) =>
+  queryOptions({
+    queryKey: ["agents", workspace, project, agent],
+    queryFn: () => api(`${base(workspace, project)}/agents/${agent}`, AgentDetail),
+    enabled: agent !== null,
+    refetchInterval: waitForFirst
+      ? (q) => (q.state.data?.agent.lastQuestionAt ? false : 3000)
+      : false,
+  });
+
 /** Loaded when a metric's panel opens, never with the list. */
 export const metricDetailQuery = (
   workspace: string,
@@ -959,7 +986,7 @@ export function useProjectSettingsAction(workspace: string, project: string) {
     mutationFn: (body: ProjectSettingsAction) =>
       api(
         `${base(workspace, project)}/settings/actions`,
-        z.object({ ok: z.boolean(), token: z.string().optional() }),
+        z.object({ ok: z.boolean(), token: z.string().optional(), tokenId: z.string().optional() }),
         { method: "POST", body: JSON.stringify(body) },
       ),
     onSuccess: (_data, body) => {
@@ -980,6 +1007,7 @@ export function useProjectSettingsAction(workspace: string, project: string) {
         case "create_token":
         case "revoke_token":
           qc.invalidateQueries({ queryKey: [...base, "tokens"] });
+          qc.invalidateQueries({ queryKey: ["agents", workspace, project] });
           break;
         case "set_notification":
         case "pause":

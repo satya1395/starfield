@@ -771,6 +771,129 @@ describe("API tokens and the MCP server", () => {
     expect((await tokenRow())?.lastUsedAt).toBeInstanceOf(Date);
   });
 
+  it("lists agents and what they were told, and keeps a revoked agent's questions", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    type Q = {
+      agentId: string | null;
+      agentName: string;
+      tool: string;
+      metric: string | null;
+      outcome: string;
+      warned: boolean;
+      detail: string | null;
+      environment: string | null;
+    };
+    type Agent = {
+      id: string;
+      name: string;
+      client: string | null;
+      createdBy: string | null;
+      lastQuestionAt: string | null;
+      questions: number;
+      warned: number;
+    };
+    const page = async () =>
+      (await (await call(`${base}/agents`)).json()) as { agents: Agent[]; recent: Q[] };
+
+    const first = await page();
+    const release = first.agents.find((a) => a.name === "Release checker");
+    const asked = first.recent.filter((q) => q.agentName === "Release checker");
+    expect(release).toEqual(
+      expect.objectContaining({
+        client: null,
+        createdBy: expect.any(String),
+        lastQuestionAt: expect.any(String),
+      }),
+    );
+    // Every tool call the previous test made is a question, failures included.
+    expect(release?.questions).toBe(asked.length);
+    expect(release?.warned).toBe(asked.filter((q) => q.warned).length);
+    expect(asked).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          tool: "list_metrics",
+          outcome: "listed",
+          environment: "Production",
+          detail: expect.stringMatching(/^\d+ metrics, \d+ not healthy$/),
+        }),
+        expect.objectContaining({
+          tool: "read_metric",
+          metric: "nope",
+          outcome: "no_metric",
+          warned: false,
+        }),
+        expect.objectContaining({
+          tool: "list_metrics",
+          outcome: "error",
+          detail: expect.stringContaining('No environment "qa"'),
+        }),
+        expect.objectContaining({
+          tool: "read_metric",
+          outcome: "error",
+          detail: expect.stringMatching(/^Invalid arguments/),
+        }),
+      ]),
+    );
+
+    // One agent: the metrics it read, with their health now, the same as the Metrics page.
+    const detail = (await (await call(`${base}/agents/${release?.id}`)).json()) as {
+      metrics: { name: string; asked: number; environmentSlug: string; health: string | null }[];
+      questions: Q[];
+    };
+    const now = (await (await call(`${base}/metrics/new_customers?env=prod`)).json()) as {
+      health: { state: string };
+    };
+    expect(detail.metrics.find((m) => m.name === "new_customers")).toEqual(
+      expect.objectContaining({ environmentSlug: "prod", health: now.health.state }),
+    );
+    expect(detail.metrics.find((m) => m.name === "nope")).toBeUndefined();
+    expect(detail.questions).toHaveLength(asked.length);
+    expect((await call(`${base}/agents/not-a-token`)).status).toBe(404);
+
+    // Connected from the Agents page: its client and who connected it are kept.
+    const created = (await (
+      await settings({
+        action: "create_token",
+        tokenName: "Cursor notebook",
+        tokenScope: "metrics:read",
+        tokenExpiryDays: 30,
+        tokenClient: "cursor",
+      })
+    ).json()) as { token: string; tokenId: string };
+    const waiting = (await page()).agents.find((a) => a.id === created.tokenId);
+    expect(waiting).toEqual(
+      expect.objectContaining({ client: "cursor", lastQuestionAt: null, questions: 0 }),
+    );
+    await mcp(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "read_metric", arguments: { name: "gross_sales" } },
+      },
+      {},
+      created.token,
+    );
+    expect((await page()).agents.find((a) => a.id === created.tokenId)?.questions).toBe(1);
+    // Revoked: gone from the agents, its question stays with its name.
+    await settings({ action: "revoke_token", tokenId: created.tokenId });
+    const after = await page();
+    expect(after.agents.find((a) => a.id === created.tokenId)).toBeUndefined();
+    expect(after.recent[0]).toEqual(
+      expect.objectContaining({
+        agentId: null,
+        agentName: "Cursor notebook",
+        metric: "gross_sales",
+      }),
+    );
+
+    // The audit log reads the rows tokens and agents write (TOKEN, AGENT).
+    const audit = await call(`/api/workspaces/${WS}/audit`);
+    expect(audit.status).toBe(200);
+    const tags = ((await audit.json()) as { events: { tag: string }[] }).events.map((e) => e.tag);
+    expect(tags).toEqual(expect.arrayContaining(["TOKEN", "AGENT"]));
+  });
+
   it("refuses requests without a working token of the right scope", async (ctx) => {
     if (!reachable) return ctx.skip();
     const ping = { jsonrpc: "2.0", id: 1, method: "ping" };

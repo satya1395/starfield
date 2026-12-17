@@ -795,15 +795,20 @@ export const projectSettingsRoutes = newRouter<Vars>()
           if (!(TOKEN_EXPIRY_DAYS as readonly number[]).includes(days))
             throw badRequest(`Expiry must be one of ${TOKEN_EXPIRY_DAYS.join(", ")} days`);
           const minted = mintApiToken();
-          await db.insert(schema.apiTokens).values({
-            workspaceId: workspace.id,
-            projectId: p.id,
-            name,
-            prefix: minted.prefix,
-            hash: minted.hash,
-            scope,
-            expiresAt: new Date(Date.now() + days * 86_400_000),
-          });
+          const [created] = await db
+            .insert(schema.apiTokens)
+            .values({
+              workspaceId: workspace.id,
+              projectId: p.id,
+              name,
+              prefix: minted.prefix,
+              hash: minted.hash,
+              scope,
+              expiresAt: new Date(Date.now() + days * 86_400_000),
+              client: body.tokenClient ?? null,
+              createdByUserId: user.id,
+            })
+            .returning({ id: schema.apiTokens.id });
           await db.insert(schema.auditEvents).values({
             workspaceId: workspace.id,
             actorUserId: user.id,
@@ -813,7 +818,7 @@ export const projectSettingsRoutes = newRouter<Vars>()
             projectSlug: p.slug,
           });
           // Shown once: only the hash is kept.
-          return c.json({ ok: true, token: minted.token });
+          return c.json({ ok: true, token: minted.token, tokenId: created?.id });
         }
         case "revoke_token": {
           if (!body.tokenId) break;

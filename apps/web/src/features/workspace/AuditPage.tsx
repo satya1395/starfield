@@ -32,6 +32,9 @@ const tagTone: Record<AuditEvent["tag"], string> = {
   CONNECTION: "bg-chart-seq-100 text-accent-fg",
   CHANNEL: "bg-chart-seq-100 text-accent-fg",
   SETTINGS: "bg-surface-inset text-fg-muted",
+  TOKEN: "bg-warn-subtle text-warn-fg",
+  AGENT: "bg-accent-subtle text-accent-fg",
+  SUPPORT: "bg-surface-inset text-fg-muted",
 };
 const typeChips = [
   ["all", "All"],
@@ -41,6 +44,8 @@ const typeChips = [
   ["CONNECTION", "Connections"],
   ["CHANNEL", "Channels"],
   ["SETTINGS", "Settings"],
+  ["TOKEN", "Tokens"],
+  ["AGENT", "Agents"],
 ] as const;
 const PAGE_SIZE = 50;
 

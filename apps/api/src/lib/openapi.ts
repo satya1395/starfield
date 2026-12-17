@@ -49,6 +49,7 @@ export type RouteTag =
   | "quality"
   | "models"
   | "metrics"
+  | "agents"
   | "github"
   | "runner"
   | "billing"

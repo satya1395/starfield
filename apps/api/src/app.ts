@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { authRoutes } from "./auth/routes";
 import { noteRequestError, requestLog } from "./lib/requestLog";
+import { agentRoutes } from "./routes/agents";
 import { firstRunRoutes } from "./routes/firstRun";
 import { githubRoutes } from "./routes/github";
 import { internalRoutes } from "./routes/internal";
@@ -79,6 +80,7 @@ export function createApp() {
   app.route("/", qualityRoutes);
   app.route("/", modelRoutes);
   app.route("/", metricRoutes);
+  app.route("/", agentRoutes);
   app.route("/", mcpRoutes);
   app.route("/", projectSettingsRoutes);
   app.route("/", upgradeReportRoutes);

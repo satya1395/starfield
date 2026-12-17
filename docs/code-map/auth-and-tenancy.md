@@ -93,7 +93,7 @@ sequenceDiagram
     viewer would only get a 403 from. It is a display hint; the guard above is the enforcement.
     | Members, connections, channels, projects, governance | `requireWorkspaceAdmin` (the `admin` tuple) | [workspaceAdmin.ts](../../apps/api/src/routes/workspaceAdmin.ts#L140) |
     | Anything that grants or removes the **owner** role | `requireOwner` inside the handler, on top of the admin tuple | [workspaceAdmin.ts](../../apps/api/src/routes/workspaceAdmin.ts#L146) |
-11. **Errors.** Middleware throws `HTTPException`s; [`createApp`](../../apps/api/src/app.ts#L32)'s `onError` turns them
+11. **Errors.** Middleware throws `HTTPException`s; [`createApp`](../../apps/api/src/app.ts#L34)'s `onError` turns them
     into `{ message }` with the status. A throw inside the tenant scope rolls back every write the request made.
 12. **Plan limits.** Trial workspaces are refused with 402 from [`planLimit`](../../apps/api/src/lib/plan.ts#L17).
     [`assertCanRun`](../../apps/api/src/lib/plan.ts#L121) is the first line of
@@ -115,7 +115,7 @@ sequenceDiagram
     | When does the trial end? | [`trialEnd`](../../apps/api/src/lib/plan.ts#L58) | `overrides.trialEndsAt`, then `workspaces.trial_ends_at`, then `created_at + 30d` |
     | May this workspace run at all? | [`assertCanRun`](../../apps/api/src/lib/plan.ts#L121) | `overrides.runsPaused` first, **on every plan**, refused with the same 402 and the [`RUNS_PAUSED`](../../apps/api/src/lib/plan.ts#L67) sentence |
 
-    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2097), never by the
+    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2103), never by the
     database, and [`overridesOf`](../../apps/api/src/lib/plan.ts#L25) treats a row that does not parse as *no*
     overrides: a hand-written SQL typo must not be the thing that opens a limit. Nothing in the console reads or
     writes this column — it reaches the product only as the numbers `planOf` already returned.
@@ -142,6 +142,8 @@ sequenceDiagram
       `TOKEN_EXPIRY_DAYS` are accepted. [`mintApiToken`](../../apps/api/src/lib/apiTokens.ts#L24) returns
       `sfp_` plus 32 random bytes, once; the row keeps its SHA-256 (`api_tokens.hash`, unique index) and a prefix.
       Both actions write an audit row tagged `TOKEN`. Revoking deletes the row. Workspace tokens are still refused (501).
+      The Agents page connects an agent through the same action, with `tokenClient` (Claude Code, Cursor, other); the
+      row keeps the client and `created_by_user_id`, and the action returns the new `tokenId`.
     - *Authenticate.* [`requireApiToken`](../../apps/api/src/lib/apiTokens.ts#L68)`(scope)` reads the bearer, looks the
       hash up on the system pool joined to its project and workspace
       ([`tokenFor`](../../apps/api/src/lib/apiTokens.ts#L41)), and refuses an unknown, expired or revoked token with 401,
@@ -155,13 +157,19 @@ sequenceDiagram
       `read_metric` read through [`lib/metricReads.ts`](../../apps/api/src/lib/metricReads.ts#L1), the same reads as
       the Metrics screen, and add a sentence of guidance per health state. Every tool call writes an audit row at the
       `tools/call` boundary, failures included (unknown environment or metric, invalid arguments, unknown tool): tag
-      `AGENT`, source `MCP`, actor `API token <name>`.
+      `AGENT`, source `MCP`, actor `API token <name>`. The same call writes an `agent_questions` row (tool, metric,
+      environment, the health or outcome it was told, whether it carried a warning; the token's name is copied so a
+      revoked agent's questions keep it).
+    - *Agents page.* [`GET …/agents` and `…/agents/:agent`](../../apps/api/src/routes/agents.ts#L1) read the
+      project's `metrics:read` tokens and their questions through [`lib/agentReads.ts`](../../apps/api/src/lib/agentReads.ts#L1),
+      for any project member; the metrics an agent reads carry their health now from `readMetricList`. Connecting and
+      revoking stay admin-only settings actions.
 
 ### Front door (before a tenant exists)
 
 These handlers in [`onboardingRoutes`](../../apps/api/src/routes/onboarding.ts#L73) read on
 [`getSystemDb`](../../apps/api/src/db.ts#L39) and write inside `withTenant` once the workspace id is known.
-`onboardingRoutes` is mounted before `workspaceRoutes` in [`createApp`](../../apps/api/src/app.ts#L32) so
+`onboardingRoutes` is mounted before `workspaceRoutes` in [`createApp`](../../apps/api/src/app.ts#L34) so
 `/api/workspaces/slug-available` is not read as a workspace slug.
 
 - **Create workspace.** [`POST /api/workspaces`](../../apps/api/src/routes/onboarding.ts#L330) rejects
@@ -214,8 +222,8 @@ These handlers in [`onboardingRoutes`](../../apps/api/src/routes/onboarding.ts#L
 | [`workspaces`](../../packages/db/src/schema.ts#L78) | RLS on `id` | slug, `join_policy`/`join_domain`, `plan` (`trial`/`team`), `trial_ends_at` |
 | [`memberships`](../../packages/db/src/schema.ts#L125) | RLS | `role` ([`workspace_role`](../../packages/db/src/schema.ts#L22): owner, admin, member, service), `identity`, `groups` jsonb, `deprovisioned_at`; unique per workspace+user |
 | [`project_grants`](../../packages/db/src/schema.ts#L236) | RLS | `role` ([`project_role`](../../packages/db/src/schema.ts#L23): admin, developer, viewer); exactly one of `user_id` / `group_name` |
-| [`invites`](../../packages/db/src/schema.ts#L792) | RLS | `token` (unique), `email`, `role` (plain text), `grants` jsonb, `expires_at`, `accepted_at`, `declined_at` |
-| [`usage_records`](../../packages/db/src/schema.ts#L980) | RLS | billed minutes per run, unique on `run_id` |
+| [`invites`](../../packages/db/src/schema.ts#L832) | RLS | `token` (unique), `email`, `role` (plain text), `grants` jsonb, `expires_at`, `accepted_at`, `declined_at` |
+| [`usage_records`](../../packages/db/src/schema.ts#L1020) | RLS | billed minutes per run, unique on `run_id` |
 | `runs`, `connection_tests` | RLS | `runner_token_hash`, `runner_token_expires_at` |
 
 **Database roles.** The owner (`DATABASE_URL`) bypasses RLS and backs the system pool; `starfield_app`
@@ -240,14 +248,14 @@ test; enforcement is the middleware in `context.ts`, which re-implements the sam
 `requireOwner` check for the owner role, and routes pick the guard by hand. Changing a rule here changes nothing until
 the route's guard changes with it.
 
-**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2077): 30 days, 3 projects, 3 repositories, 4
+**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2083): 30 days, 3 projects, 3 repositories, 4
 non-CI environments, 100 compute minutes. `team` has no limits. A row with a null `trial_ends_at` ends 30 days after
 `created_at` ([`trialEnd`](../../apps/api/src/lib/plan.ts#L58)). Each of those numbers is a *default*: an operator may
 override it per workspace (step 13 above).
 
 **Overrides.** `workspaces.overrides` (nullable jsonb,
 [`0025_workspace_overrides.sql`](../../packages/db/drizzle/0025_workspace_overrides.sql#L9)) holds
-[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2097): the four limit names spelled exactly as in
+[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2103): the four limit names spelled exactly as in
 `TRIAL_LIMITS`, plus `trialEndsAt`, `plan`, `runsPaused`, `flags` and `note`. Null means "every default applies", which
 is what every row meant before the column existed. It is written only by `/api/staff/*` or by SQL, and it is covered by
 the `tenant` policy like the rest of the `workspaces` row.
@@ -300,18 +308,19 @@ the `tenant` policy like the rest of the `workspaces` row.
 - **Add or change a permission**: add the `Action` and its rule in
   [`authz.ts`](../../packages/contracts/src/authz.ts#L14) and its test, then enforce it with the matching middleware in
   [`context.ts`](../../apps/api/src/lib/context.ts#L99) on each route, since nothing calls `can()` at runtime.
-- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2077) and the
+- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2083) and the
   `WorkspacePlan` contract, the count to [`planOf`](../../apps/api/src/lib/plan.ts#L75), an `assertCan…` that throws
   `planLimit`, and call it before the first write in the route; background callers must catch 402 like the scheduler.
-  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2097) and in
+  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2103) and in
   [`limitsOf`](../../apps/api/src/lib/plan.ts#L44), so an operator can move it without a deploy; read `limitsOf(ws)`, never
   `TRIAL_LIMITS` directly.
 - **Add a staff route**: in [`staff.ts`](../../apps/api/src/routes/staff.ts#L1) with `guard: requireStaff` and
   `tags: ["staff"], internal: true`; read on `getSystemDb()` with an explicit column list, write an audit row for the
   workspace it touched, and add a case to [`staff.test.ts`](../../apps/api/src/routes/staff.test.ts#L44)'s `ROUTES`
   so the door cases cover it.
-- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L157) that
-  reads only through the token's `project` and writes one `audit` line; if it needs a new scope, add it to
+- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L187) that
+  reads only through the token's `project` and returns its audit `line` and what it `asked` (stored in
+  `agent_questions` for the Agents page); if it needs a new scope, add it to
   `PROJECT_TOKEN_SCOPES` and guard its route with `requireApiToken(scope, …)`.
 - **Change session lifetime or cookie flags**: [`session.ts`](../../apps/api/src/auth/session.ts#L8) only; update the
   sign-in "expired" copy in [`SignInScreen`](../../apps/web/src/features/onboarding/SignInScreen.tsx#L39) to match.
@@ -341,7 +350,8 @@ seeded); unset they skip, set but unreachable [`test-setup.ts`](../../apps/api/s
 - [`metrics.test.ts`](../../apps/api/src/routes/metrics.test.ts) "API tokens and the MCP server": a token is shown
   once and stored as a hash; MCP `initialize`, notifications, `tools/list`; `list_metrics` and `read_metric` agree with
   the Metrics routes; mistakes come back as tool errors; every call is audited; no, unknown, wrongly scoped, expired and
-  revoked tokens and a foreign `Origin` are refused.
+  revoked tokens and a foreign `Origin` are refused; the Agents reads count every call, failures included, keep a
+  revoked agent's questions, and the audit log reads `TOKEN` and `AGENT` rows.
 - [`staff.test.ts`](../../apps/api/src/routes/staff.test.ts#L146): every staff route 404s with no `STAFF_API_TOKEN`,
   401s on a wrong token and 401s for the workspace owner's own session cookie; the list and detail bodies carry no
   secret or credential field; a patched `projects` override changes what `assertCanCreateProject` allows; `pause-runs`

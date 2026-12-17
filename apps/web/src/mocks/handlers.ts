@@ -258,6 +258,15 @@ export const handlers = [
   http.get("/api/workspaces/:workspace/projects/:project/metrics", ({ request }) =>
     HttpResponse.json(fx.metricsList(new URL(request.url).searchParams.get("env") ?? "prod")),
   ),
+  http.get("/api/workspaces/:workspace/projects/:project/agents", () =>
+    HttpResponse.json(fx.agentsPage()),
+  ),
+  http.get("/api/workspaces/:workspace/projects/:project/agents/:agent", ({ params }) => {
+    const detail = fx.agentDetail(String(params.agent));
+    return detail
+      ? HttpResponse.json(detail)
+      : HttpResponse.json({ message: "Agent not found" }, { status: 404 });
+  }),
   http.get(
     "/api/workspaces/:workspace/projects/:project/metrics/:metric",
     ({ params, request }) => {

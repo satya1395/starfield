@@ -1,0 +1,103 @@
+import * as fx from "@starfield/fixtures";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { AgentsPage } from "./AgentsPage";
+
+function renderAgents(start: { agent?: string; connect?: boolean } = {}) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRoute();
+  function Screen() {
+    const [agent, setAgent] = useState<string | null>(start.agent ?? null);
+    const [connect, setConnect] = useState(start.connect ?? false);
+    return (
+      <AgentsPage
+        workspace="acme-data"
+        project="acme-analytics"
+        agent={agent}
+        connect={connect}
+        onSearch={(p) => {
+          if ("agent" in p) setAgent(p.agent ?? null);
+          if ("connect" in p) setConnect(p.connect ?? false);
+        }}
+      />
+    );
+  }
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: "/w/$workspace/p/$project/agents",
+    component: Screen,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([route]),
+    history: createMemoryHistory({ initialEntries: ["/w/acme-data/p/acme-analytics/agents"] }),
+  });
+  render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+const user = () => userEvent.setup({ delay: null, pointerEventsCheck: 0 });
+
+describe("AgentsPage", () => {
+  beforeEach(() => fx.resetAgents());
+
+  it("lists the agents and what each question was told", async () => {
+    renderAgents();
+    expect(await screen.findByRole("heading", { name: "Agents" })).toBeInTheDocument();
+    const [agents, questions] = screen.getAllByRole("table");
+    const names = within(agents as HTMLElement)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[0]?.textContent);
+    expect(names).toEqual([
+      expect.stringContaining("Claude Code"),
+      expect.stringContaining("Release checker"),
+      expect.stringContaining("Finance notebook"),
+      expect.stringContaining("Support bot"),
+    ]);
+    expect(screen.getByText("Waiting for its first question")).toBeInTheDocument();
+    const first = within(questions as HTMLElement).getAllByRole("row")[1] as HTMLElement;
+    expect(within(first).getByText("gross_sales")).toBeInTheDocument();
+    expect(within(first).getByText("Old data")).toBeInTheDocument();
+    expect(screen.getByText("No such metric")).toBeInTheDocument();
+  });
+
+  it("opens an agent with the metrics it reads and their health now", async () => {
+    const u = user();
+    renderAgents();
+    await u.click((await screen.findAllByText("Release checker"))[0] as HTMLElement);
+    const panel = await screen.findByRole("dialog", { name: "Release checker" });
+    expect(await within(panel).findByText("Metrics it asks about")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "average_order" })).toBeInTheDocument();
+    expect(within(panel).getByText(/connected by Uma/)).toBeInTheDocument();
+    await u.click(within(panel).getByRole("button", { name: /Revoke/ }));
+    await u.click(within(panel).getByRole("button", { name: "Revoke" }));
+    expect((await screen.findAllByText("Release checker (revoked)")).length).toBeGreaterThan(0);
+  });
+
+  it("connects an agent and shows its command once, then waits for its first question", async () => {
+    const u = user();
+    renderAgents({ connect: true });
+    const drawer = await screen.findByRole("dialog", { name: "Connect an agent" });
+    await u.type(within(drawer).getByRole("textbox", { name: /Name/ }), "My laptop");
+    await u.click(within(drawer).getByRole("button", { name: /Cursor/ }));
+    await u.click(within(drawer).getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("My laptop can connect")).toBeInTheDocument();
+    const shown = screen.getByRole("dialog", { name: "Connect an agent" });
+    expect(within(shown).getByText("Add this to .cursor/mcp.json")).toBeInTheDocument();
+    expect(within(shown).getByText(/"Authorization": "Bearer sfp_/)).toBeInTheDocument();
+    expect(within(shown).getByText("Waiting for its first question")).toBeInTheDocument();
+  });
+});

@@ -1,4 +1,9 @@
-import { MCP_PATH, type MetricHealth, type MetricHealthState } from "@starfield/contracts";
+import {
+  type AgentOutcome,
+  MCP_PATH,
+  type MetricHealth,
+  type MetricHealthState,
+} from "@starfield/contracts";
 import { and, asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -16,7 +21,8 @@ import { defineRoute, newRouter } from "../lib/openapi";
  * Stateless: every POST carries one JSON-RPC message and gets one JSON answer; there is no
  * session, and no server-sent event stream (GET answers 405, which the transport allows). The
  * token picks the project, so tools take no workspace or project. Every tool call is written to
- * the workspace's audit log, with the token's name and the health the answer carried.
+ * the workspace's audit log, with the token's name and the health the answer carried, and to
+ * `agent_questions`, which the Agents page counts.
  */
 
 /** Newest first; an unknown version a client asks for gets the first. */
@@ -104,33 +110,57 @@ const toolResult = (value: unknown, isError = false) => ({
   isError,
 });
 
+/** What one call asked and was told, as the Agents page stores it. */
+type Asked = {
+  metric?: string | null;
+  environment?: { slug: string; name: string } | null;
+  outcome: AgentOutcome;
+  warned?: boolean;
+  detail?: string | null;
+};
+
 /** A mistake the agent can read and correct; `line` is what the audit log says about it. */
 class ToolError extends Error {
   constructor(
     message: string,
     readonly line?: string,
+    readonly asked?: Asked,
   ) {
     super(message);
   }
 }
 
-/** A tool's answer and the audit line that records it. */
-type Answer = { value: unknown; line: string };
+/** A tool's answer, the audit line that records it, and what it asked. */
+type Answer = { value: unknown; line: string; asked: Asked };
 
 type TokenContext = Context<{ Variables: TokenVars }>;
 
-async function audit(c: TokenContext, text: string) {
+/** The audit row and the agent question for one tool call, in the request's transaction. */
+async function record(c: TokenContext, tool: string, text: string, asked: Asked) {
   const token = c.get("token");
-  await getDb()
-    .insert(schema.auditEvents)
-    .values({
-      workspaceId: token.workspaceId,
-      actorLabel: `API token ${token.name}`,
-      tag: "AGENT",
-      text,
-      projectSlug: c.get("project").slug,
-      source: "MCP",
-    });
+  const p = c.get("project");
+  const db = getDb();
+  await db.insert(schema.auditEvents).values({
+    workspaceId: token.workspaceId,
+    actorLabel: `API token ${token.name}`,
+    tag: "AGENT",
+    text,
+    projectSlug: p.slug,
+    source: "MCP",
+  });
+  await db.insert(schema.agentQuestions).values({
+    workspaceId: token.workspaceId,
+    projectId: p.id,
+    tokenId: token.id,
+    agentName: token.name,
+    tool,
+    metric: asked.metric ?? null,
+    environmentSlug: asked.environment?.slug ?? null,
+    environmentName: asked.environment?.name ?? null,
+    outcome: asked.outcome,
+    warned: asked.warned ?? false,
+    detail: asked.detail ?? null,
+  });
 }
 
 /** The environment's slug and name, or a tool error that lists the ones there are. */
@@ -180,9 +210,11 @@ async function callTool(c: TokenContext, name: string, args: unknown): Promise<A
           url: metricUrl(environment.slug, m.name),
         })),
       };
+      const detail = `${list.metrics.length} metrics, ${unhealthy} not healthy`;
       return {
         value,
-        line: `list_metrics in ${environment.name}: ${list.metrics.length} metrics, ${unhealthy} not healthy`,
+        line: `list_metrics in ${environment.name}: ${detail}`,
+        asked: { environment, outcome: "listed", warned: unhealthy > 0, detail },
       };
     }
     case "read_metric": {
@@ -193,6 +225,7 @@ async function callTool(c: TokenContext, name: string, args: unknown): Promise<A
         throw new ToolError(
           `No metric named "${a.name}". Call list_metrics for the names.`,
           `read_metric ${a.name} in ${environment.name}: no such metric`,
+          { metric: a.name, environment, outcome: "no_metric" },
         );
       const value = {
         name: m.name,
@@ -215,7 +248,16 @@ async function callTool(c: TokenContext, name: string, args: unknown): Promise<A
         lineage: m.lineage,
         url: metricUrl(environment.slug, m.name),
       };
-      return { value, line: `read_metric ${m.name} in ${environment.name}: ${m.health.state}` };
+      return {
+        value,
+        line: `read_metric ${m.name} in ${environment.name}: ${m.health.state}`,
+        asked: {
+          metric: m.name,
+          environment,
+          outcome: m.health.state,
+          warned: m.health.state !== "healthy",
+        },
+      };
     }
     default:
       throw new ToolError(`Unknown tool "${name}".`);
@@ -272,26 +314,37 @@ export const mcpRoutes = newRouter<TokenVars>()
         case "tools/list":
           return result({ tools: TOOLS });
         case "tools/call": {
-          // Every outcome is audited here, failures included, so the log holds every call.
+          // Every outcome is recorded here, failures included, so the log holds every call.
           const name = String(msg.params?.name ?? "");
+          const failed = (detail: string): Asked => ({ outcome: "error", detail });
           try {
             const answer = await callTool(c, name, msg.params?.arguments);
-            await audit(c, answer.line);
+            await record(c, name, answer.line, answer.asked);
             return result(toolResult(answer.value));
           } catch (e) {
             if (e instanceof ToolError) {
-              await audit(c, e.line ?? `${name}: ${e.message}`);
+              await record(
+                c,
+                name,
+                e.line ?? `${name}: ${e.message}`,
+                e.asked ?? failed(e.message),
+              );
               return result(toolResult({ error: e.message }, true));
             }
             if (e instanceof z.ZodError) {
               const why = e.issues
                 .map((i) => `${i.path.join(".") || "arguments"} ${i.message}`)
                 .join("; ");
-              await audit(c, `${name}: invalid arguments (${why})`);
+              await record(
+                c,
+                name,
+                `${name}: invalid arguments (${why})`,
+                failed(`Invalid arguments: ${why}`),
+              );
               return rpcError(c, id, -32602, `Invalid arguments for ${name}: ${why}`);
             }
             if (e instanceof HTTPException && e.status === 404) {
-              await audit(c, `${name}: ${e.message}`);
+              await record(c, name, `${name}: ${e.message}`, failed(e.message));
               return result(toolResult({ error: e.message }, true));
             }
             throw e;

@@ -2,13 +2,13 @@
 
 _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do not edit by hand._
 
-136 routes. Everything is under `/api` on the web app's origin. "Contracts" are the `@starfield/contracts` schemas the handler calls `.parse` on: request bodies and queries on the way in, read models on the way out. Who may call what: [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
+138 routes. Everything is under `/api` on the web app's origin. "Contracts" are the `@starfield/contracts` schemas the handler calls `.parse` on: request bodies and queries on the way in, read models on the way out. Who may call what: [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
 
 ## [app.ts](../../apps/api/src/app.ts)
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/docs`](../../apps/api/src/app.ts#L96) |  |
+| GET | [`/api/docs`](../../apps/api/src/app.ts#L98) |  |
 
 ## [auth/routes.ts](../../apps/api/src/auth/routes.ts)
 
@@ -19,6 +19,13 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 | GET | [`/api/auth/login`](../../apps/api/src/auth/routes.ts#L129) |  |
 | GET | [`/api/auth/callback`](../../apps/api/src/auth/routes.ts#L159) |  |
 | POST | [`/api/auth/logout`](../../apps/api/src/auth/routes.ts#L215) |  |
+
+## [routes/agents.ts](../../apps/api/src/routes/agents.ts)
+
+| Method | Path | Contracts |
+|---|---|---|
+| GET | [`/api/workspaces/:workspace/projects/:project/agents`](../../apps/api/src/routes/agents.ts#L17) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/agents/:agent`](../../apps/api/src/routes/agents.ts#L29) |  |
 
 ## [routes/firstRun.ts](../../apps/api/src/routes/firstRun.ts)
 
@@ -108,8 +115,8 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 | GET | [`/api/workspaces/:workspace/projects/:project/settings/members`](../../apps/api/src/routes/projectSettings.ts#L585) | `ProjectSettingsMembersTab` |
 | GET | [`/api/workspaces/:workspace/projects/:project/settings/tokens`](../../apps/api/src/routes/projectSettings.ts#L660) | `ProjectSettingsTokensTab` |
 | POST | [`/api/workspaces/:workspace/projects/:project/settings/actions`](../../apps/api/src/routes/projectSettings.ts#L688) | `ProjectSettingsAction` |
-| GET | [`/api/workspaces/:workspace/projects/:project/home`](../../apps/api/src/routes/projectSettings.ts#L866) | `HomeSummary` |
-| GET | [`/api/workspaces/:workspace/projects/:project/badges`](../../apps/api/src/routes/projectSettings.ts#L1134) | `ProjectBadges` |
+| GET | [`/api/workspaces/:workspace/projects/:project/home`](../../apps/api/src/routes/projectSettings.ts#L871) | `HomeSummary` |
+| GET | [`/api/workspaces/:workspace/projects/:project/badges`](../../apps/api/src/routes/projectSettings.ts#L1139) | `ProjectBadges` |
 
 ## [routes/quality.ts](../../apps/api/src/routes/quality.ts)
 

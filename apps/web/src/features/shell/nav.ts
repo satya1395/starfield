@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Bell,
+  Bot,
   Boxes,
   Calendar,
   CheckCircle2,
@@ -50,6 +51,7 @@ export const projectNav: NavItem[] = [
     environmentBound: false,
   },
   { id: "alerts", label: "Alert rules", icon: Bell, section: "project", environmentBound: false },
+  { id: "agents", label: "Agents", icon: Bot, section: "project", environmentBound: false },
   {
     id: "settings",
     label: "Settings",
