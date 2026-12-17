@@ -59,7 +59,7 @@ const RANK: Record<NodeStatus, number> = { fail: 4, warn: 3, skipped: 2, ok: 1, 
 const worst = (a: NodeStatus, b: NodeStatus) => (RANK[b] > RANK[a] ? b : a);
 
 /** The newest finished run in the scoped environment: what "as built" means on these screens. */
-async function lastBuildRun(projectId: string, envSlug: string) {
+async function lastBuildRun(workspaceId: string, projectId: string, envSlug: string) {
   const [row] = await getDb()
     .select({
       id: schema.runs.id,
@@ -72,6 +72,7 @@ async function lastBuildRun(projectId: string, envSlug: string) {
     .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))
     .where(
       and(
+        eq(schema.runs.workspaceId, workspaceId),
         eq(schema.runs.projectId, projectId),
         eq(schema.environments.slug, envSlug),
         inArray(schema.runs.status, ["succeeded", "warning", "failed"]),
@@ -87,7 +88,7 @@ async function lastBuildRun(projectId: string, envSlug: string) {
  * owned by the runner (docs: one fact, one owner), so — like Tests, Sources and Issues — it
  * only describes production; another environment shows coverage but no outcomes.
  */
-async function testsByModel(projectId: string, production: boolean) {
+async function testsByModel(workspaceId: string, projectId: string, production: boolean) {
   const empty = new Map<string, { passed: number; warned: number; failed: number }>();
   if (!production) return empty;
   const rows = await getDb()
@@ -98,7 +99,13 @@ async function testsByModel(projectId: string, production: boolean) {
       failed: sql<number>`count(*) filter (where ${schema.tests.status} = 'fail')::int`,
     })
     .from(schema.tests)
-    .where(and(eq(schema.tests.projectId, projectId), eq(schema.tests.muted, false)))
+    .where(
+      and(
+        eq(schema.tests.workspaceId, workspaceId),
+        eq(schema.tests.projectId, projectId),
+        eq(schema.tests.muted, false),
+      ),
+    )
     .groupBy(schema.tests.model);
   for (const r of rows)
     empty.set(r.model, { passed: r.passed, warned: r.warned, failed: r.failed });
@@ -109,7 +116,7 @@ async function testsByModel(projectId: string, production: boolean) {
  * Per-node results of one run, keyed by unique id and by name (older rows have no unique id). A
  * run can execute a node twice (`dbt seed`, then `dbt build`): its last result is the one kept.
  */
-async function resultsOfRun(runId: string) {
+async function resultsOfRun(workspaceId: string, runId: string) {
   const rows = await getDb()
     .select({
       uniqueId: schema.runResults.uniqueId,
@@ -121,6 +128,7 @@ async function resultsOfRun(runId: string) {
     .from(schema.runResults)
     .where(
       and(
+        eq(schema.runResults.workspaceId, workspaceId),
         eq(schema.runResults.runId, runId),
         inArray(schema.runResults.type, ["model", "seed", "snapshot", "source"]),
       ),
@@ -194,14 +202,14 @@ export async function readLineage(p: Project, envSlug: string): Promise<LineageG
       .from(schema.models)
       .leftJoin(schema.runs, lastBuildRunOf)
       .leftJoin(schema.environments, lastBuildEnvOf)
-      .where(eq(schema.models.projectId, p.id))
+      .where(and(eq(schema.models.workspaceId, p.workspaceId), eq(schema.models.projectId, p.id)))
       .orderBy(schema.models.name),
-    lastBuildRun(p.id, envSlug),
+    lastBuildRun(p.workspaceId, p.id, envSlug),
     isProductionEnv(p.id, envSlug),
   ]);
   const [results, tests] = await Promise.all([
-    run ? resultsOfRun(run.id) : Promise.resolve(new Map()),
-    testsByModel(p.id, production),
+    run ? resultsOfRun(p.workspaceId, run.id) : Promise.resolve(new Map()),
+    testsByModel(p.workspaceId, p.id, production),
   ]);
 
   const nodes: LineageNode[] = rows.map((m) => {
@@ -265,7 +273,13 @@ export async function readModelDetail(
   const [model] = await db
     .select()
     .from(schema.models)
-    .where(and(eq(schema.models.projectId, p.id), eq(schema.models.name, name)))
+    .where(
+      and(
+        eq(schema.models.workspaceId, p.workspaceId),
+        eq(schema.models.projectId, p.id),
+        eq(schema.models.name, name),
+      ),
+    )
     .limit(1);
   if (!model) return null;
 
@@ -289,6 +303,7 @@ export async function readModelDetail(
       .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))
       .where(
         and(
+          eq(schema.runs.workspaceId, p.workspaceId),
           eq(schema.runs.projectId, p.id),
           eq(schema.environments.slug, envSlug),
           eq(schema.runResults.name, name),
@@ -305,12 +320,23 @@ export async function readModelDetail(
         severity: schema.tests.severity,
       })
       .from(schema.tests)
-      .where(and(eq(schema.tests.projectId, p.id), eq(schema.tests.model, name))),
+      .where(
+        and(
+          eq(schema.tests.workspaceId, p.workspaceId),
+          eq(schema.tests.projectId, p.id),
+          eq(schema.tests.model, name),
+        ),
+      ),
     isProductionEnv(p.id, envSlug),
     db
       .select({ sha: schema.repositories.sha })
       .from(schema.repositories)
-      .where(eq(schema.repositories.projectId, p.id))
+      .where(
+        and(
+          eq(schema.repositories.workspaceId, p.workspaceId),
+          eq(schema.repositories.projectId, p.id),
+        ),
+      )
       .limit(1)
       .then((r) => r[0] ?? null),
     // Children: the rows whose `upstream` contains this node's unique id.
@@ -322,6 +348,7 @@ export async function readModelDetail(
           .leftJoin(schema.environments, lastBuildEnvOf)
           .where(
             and(
+              eq(schema.models.workspaceId, p.workspaceId),
               eq(schema.models.projectId, p.id),
               sql`${schema.models.upstream} @> ${JSON.stringify([model.uniqueId])}::jsonb`,
             ),
@@ -337,7 +364,11 @@ export async function readModelDetail(
         .leftJoin(schema.runs, lastBuildRunOf)
         .leftJoin(schema.environments, lastBuildEnvOf)
         .where(
-          and(eq(schema.models.projectId, p.id), inArray(schema.models.uniqueId, model.upstream)),
+          and(
+            eq(schema.models.workspaceId, p.workspaceId),
+            eq(schema.models.projectId, p.id),
+            inArray(schema.models.uniqueId, model.upstream),
+          ),
         )
         .orderBy(schema.models.name)
     : [];
@@ -456,7 +487,13 @@ export async function readModelColumns(p: Project, name: string): Promise<ModelC
       suggested: schema.models.suggestedTests,
     })
     .from(schema.models)
-    .where(and(eq(schema.models.projectId, p.id), eq(schema.models.name, name)))
+    .where(
+      and(
+        eq(schema.models.workspaceId, p.workspaceId),
+        eq(schema.models.projectId, p.id),
+        eq(schema.models.name, name),
+      ),
+    )
     .limit(1);
   if (!model) return null;
   // Test outcomes are per test, not per column; the label carries the kind and a
@@ -464,7 +501,13 @@ export async function readModelColumns(p: Project, name: string): Promise<ModelC
   const outcomes = await getDb()
     .select({ name: schema.tests.name, status: schema.tests.status })
     .from(schema.tests)
-    .where(and(eq(schema.tests.projectId, p.id), eq(schema.tests.model, name)));
+    .where(
+      and(
+        eq(schema.tests.workspaceId, p.workspaceId),
+        eq(schema.tests.projectId, p.id),
+        eq(schema.tests.model, name),
+      ),
+    );
   const toneOf = (label: string, column: string) => {
     const kind = label.split(" ")[0] ?? label;
     const hit = outcomes.find(
@@ -544,6 +587,7 @@ export const modelRoutes = newRouter<Vars>()
       const pageSize = 10;
       const db = getDb();
       const where = and(
+        eq(schema.runs.workspaceId, p.workspaceId),
         eq(schema.runs.projectId, p.id),
         eq(schema.environments.slug, envSlug),
         eq(schema.runResults.name, name),
@@ -614,14 +658,25 @@ export const modelRoutes = newRouter<Vars>()
           lastBuiltRunId: schema.models.lastBuiltRunId,
         })
         .from(schema.models)
-        .where(and(eq(schema.models.projectId, p.id), eq(schema.models.name, name)))
+        .where(
+          and(
+            eq(schema.models.workspaceId, p.workspaceId),
+            eq(schema.models.projectId, p.id),
+            eq(schema.models.name, name),
+          ),
+        )
         .limit(1);
       if (!model) throw notFound("Model not found");
       const [run] = model.lastBuiltRunId
         ? await getDb()
             .select({ number: schema.runs.number })
             .from(schema.runs)
-            .where(eq(schema.runs.id, model.lastBuiltRunId))
+            .where(
+              and(
+                eq(schema.runs.workspaceId, p.workspaceId),
+                eq(schema.runs.id, model.lastBuiltRunId),
+              ),
+            )
             .limit(1)
         : [];
       return c.json(
@@ -660,7 +715,13 @@ export const modelRoutes = newRouter<Vars>()
       const [model] = await getDb()
         .select({ name: schema.models.name })
         .from(schema.models)
-        .where(and(eq(schema.models.projectId, p.id), eq(schema.models.name, name)))
+        .where(
+          and(
+            eq(schema.models.workspaceId, p.workspaceId),
+            eq(schema.models.projectId, p.id),
+            eq(schema.models.name, name),
+          ),
+        )
         .limit(1);
       if (!model) throw notFound("Model not found");
       const run = await queueCommand({

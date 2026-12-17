@@ -13,7 +13,7 @@ import {
   type ProjectTokenScope,
   TOKEN_SCOPE_LABELS,
 } from "@starfield/contracts";
-import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, notInArray } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getDb, schema } from "../db";
@@ -289,6 +289,9 @@ async function testResultsIn(p: Project, envSlug: string) {
           eq(schema.runs.projectId, p.id),
           eq(schema.environments.slug, envSlug),
           eq(rr.type, "test"),
+          // A test skipped because its model failed says nothing new: its last executed result
+          // stands, as on the Metrics page.
+          notInArray(rr.status, ["skipped", "skip"]),
           gte(schema.runs.createdAt, since),
         ),
       )
@@ -307,18 +310,14 @@ async function testResultsIn(p: Project, envSlug: string) {
   const about = new Map(known.map((t) => [t.name, t]));
   return latest.map((r) => {
     const v = r.status.toLowerCase();
-    const status =
-      v === "pass" || v === "success"
-        ? "pass"
-        : v === "warn"
-          ? "warn"
-          : v === "skipped" || v === "skip"
-            ? "skipped"
-            : "fail";
+    const status = v === "pass" || v === "success" ? "pass" : v === "warn" ? "warn" : "fail";
     const t = about.get(r.name);
     return {
       name: r.name,
       model: t?.model ?? null,
+      // Tests are described only by runs that feed the project's lineage. One that exists only
+      // in this environment (a new test on a branch) has no model on record, and says so.
+      ...(t ? {} : { note: "Not in the project's lineage yet: added in this environment only." }),
       type: t?.type ?? null,
       severity: t?.severity ?? null,
       muted: t?.muted ?? false,
@@ -765,6 +764,7 @@ export async function callScopedTool(
           run: t.run,
           at: t.at,
           muted: t.muted,
+          ...("note" in t ? { note: t.note } : {}),
           metrics: (t.model ? (fed.get(t.model) ?? []) : []).map((m) => ({
             name: m.name,
             state: m.state,

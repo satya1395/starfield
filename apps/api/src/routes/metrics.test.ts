@@ -1140,15 +1140,52 @@ describe("API tokens and the MCP server", () => {
         finishedAt: new Date(),
       })
       .returning({ id: schema.runs.id });
+    await db.insert(schema.runResults).values([
+      {
+        workspaceId: ids.workspace,
+        runId: stagingRun?.id as string,
+        step: 1,
+        uniqueId: "test.shop.stg_payments",
+        type: "test",
+        name: "stg_payments",
+        status: "fail",
+        failures: 7,
+      },
+      {
+        workspaceId: ids.workspace,
+        runId: stagingRun?.id as string,
+        step: 1,
+        uniqueId: "test.shop.branch_only_check",
+        type: "test",
+        name: "branch_only_check",
+        status: "fail",
+        failures: 1,
+      },
+    ]);
+    // A later build skips the test because its model failed: the failure still stands.
+    const [skippedRun] = await db
+      .insert(schema.runs)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        number: 9002,
+        jobName: "Staging build",
+        environmentId: staging?.id as string,
+        status: "failed",
+        trigger: "manual",
+        commands: ["dbt build"],
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      })
+      .returning({ id: schema.runs.id });
     await db.insert(schema.runResults).values({
       workspaceId: ids.workspace,
-      runId: stagingRun?.id as string,
+      runId: skippedRun?.id as string,
       step: 1,
       uniqueId: "test.shop.stg_payments",
       type: "test",
       name: "stg_payments",
-      status: "fail",
-      failures: 7,
+      status: "skipped",
     });
     type Failing = {
       environment: { slug: string };
@@ -1156,6 +1193,7 @@ describe("API tokens and the MCP server", () => {
         name: string;
         status: string;
         run: number;
+        model: string | null;
         metrics: { name: string; through?: string[] }[];
       }[];
     };
@@ -1166,6 +1204,10 @@ describe("API tokens and the MCP server", () => {
       .structuredContent as Failing;
     const leaked = stagingTests.tests.find((t) => t.name === "stg_payments");
     expect(leaked).toEqual(expect.objectContaining({ status: "fail", run: 9001 }));
+    // A test only this environment has is listed, and says it has no model on record.
+    expect(stagingTests.tests.find((t) => t.name === "branch_only_check")).toEqual(
+      expect.objectContaining({ model: null, note: expect.stringMatching(/lineage/), metrics: [] }),
+    );
     // stg_payments feeds orders, so the metrics on orders are affected too.
     expect(leaked?.metrics).toEqual(
       expect.arrayContaining([

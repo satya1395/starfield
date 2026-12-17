@@ -74,12 +74,12 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/workspaces/:workspace/projects/:project/lineage`](../../apps/api/src/routes/models.ts#L490) |  |
-| GET | [`/api/workspaces/:workspace/projects/:project/models/:model`](../../apps/api/src/routes/models.ts#L501) |  |
-| GET | [`/api/workspaces/:workspace/projects/:project/models/:model/columns`](../../apps/api/src/routes/models.ts#L519) |  |
-| GET | [`/api/workspaces/:workspace/projects/:project/models/:model/runs`](../../apps/api/src/routes/models.ts#L533) | `ModelRuns` |
-| GET | [`/api/workspaces/:workspace/projects/:project/models/:model/sql`](../../apps/api/src/routes/models.ts#L600) | `ModelSql` |
-| POST | [`/api/workspaces/:workspace/projects/:project/models/:model/run`](../../apps/api/src/routes/models.ts#L640) | `QualityActionResult` |
+| GET | [`/api/workspaces/:workspace/projects/:project/lineage`](../../apps/api/src/routes/models.ts#L533) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/models/:model`](../../apps/api/src/routes/models.ts#L544) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/models/:model/columns`](../../apps/api/src/routes/models.ts#L562) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/models/:model/runs`](../../apps/api/src/routes/models.ts#L576) | `ModelRuns` |
+| GET | [`/api/workspaces/:workspace/projects/:project/models/:model/sql`](../../apps/api/src/routes/models.ts#L644) | `ModelSql` |
+| POST | [`/api/workspaces/:workspace/projects/:project/models/:model/run`](../../apps/api/src/routes/models.ts#L695) | `QualityActionResult` |
 
 ## [routes/onboarding.ts](../../apps/api/src/routes/onboarding.ts)
 
