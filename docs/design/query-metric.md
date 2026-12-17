@@ -1,159 +1,116 @@
-# Querying a metric
+# Giving an agent a metric's number
 
-Status: agreed 2026-12-17; being built in the order under [Pull requests, in order](#pull-requests-in-order).
+Status: agreed 2026-12-17. Not built yet.
 
-This decides how starfield runs a query against a project's warehouse. The first user is
-`query_metric`, the MCP tool that returns a metric's value (milestone 8). The same path then serves
-`run_query` (milestone 8) and Ask's Draft as metric (milestone 9). So the choice here is made once.
+An agent asks for a metric, for example gross sales by month. This decides what starfield gives it.
 
-## What has to stay true
+**Decision: starfield compiles the metric to SQL and returns it with the metric's health. The agent
+runs the SQL with its own user's warehouse access.** starfield does not run queries for agents.
 
-From the [roadmap](../../ROADMAP.md):
+## Why this fits the product
 
-- The warehouse runs every query, under a read-only role, with a row limit and a timeout.
-- Every answer carries the metric's health and the build it is true up to. A metric the project
-  holds back from agents (by default, *Broken*) is not queried at all.
-- The definition is dbt's semantic layer. starfield must return the number dbt's own engine
-  would return for the same metric.
-- starfield keeps the questions, the SQL and the results' metadata, not copies of tables.
-  (Caching, below, asks to relax this a little.)
+The goal is metrics any agent can trust. A correct number needs three things:
 
-## What exists today
+| Needed | Who has it |
+|---|---|
+| The agreed definition, as correct SQL | starfield, from the project's dbt semantic layer |
+| Whether the data behind it is good right now: which build, which failed test, how many rows | starfield, from its own record of every build and test |
+| A connection to the warehouse | the warehouse's own tools, which already handle logins, limits and cost |
 
-- **The API reads warehouse secrets but never connects to a warehouse.**
-  - It resolves a connection's secret (Secrets Manager, cached five minutes, `lib/secrets.ts`)
-    only to put the profile into a runner's claim.
-  - Connection tests already go through a runner. They are queued as `connection_tests` rows, the
-    runner claims one, runs `dbt debug` against a throwaway project, and reports back.
-- **Runners are one-shot Fargate tasks** with no AWS permissions. Each costs about $0.0008 a
-  minute, takes tens of seconds to start, and carries every adapter for every supported dbt line.
-- **Each environment has one connection and one role, and builds use it**, so that role can
-  write. There is no read-only login yet.
-- **Runs keep part of dbt's output.** They upload `manifest.json`, `run_results.json`,
-  `sources.json` and `catalog.json`, but not `semantic_manifest.json`, which a metric query
-  needs.
-- **The `metrics` table holds each metric's definition in summary**: its formula, filter,
-  dimensions and models. It doesn't hold compiled SQL.
+Running the query adds nothing to the first two. It would make starfield a query engine, with
+logins, connection pools, timeouts, cost limits and a result cache to build and defend, and the
+[roadmap](../../ROADMAP.md) lists a query engine under Not planned.
 
-## Question 1: who turns a metric request into SQL
+## How others do it
 
-A request names metrics, dimensions to split by, a time grain, a filter and a date range. Turning
-it into SQL means joining semantic models, applying the metric's own filter, and handling ratio,
-derived, cumulative and conversion metrics, for each warehouse's SQL dialect.
-
-| Option | For | Against |
+| Who runs the query | Examples | What it means |
 |---|---|---|
-| **MetricFlow**, dbt's own engine (Apache 2.0 since 0.209.0, October 2025) | The same SQL dbt Cloud's semantic layer runs, so the number matches by construction. Every metric type, join and dialect. | Python, so it runs where Python runs. Its version has to track the semantic manifest format of the project's dbt line. |
-| **Our own compiler** in TypeScript | Runs in the API, with no new process. | Simple, ratio and derived metrics are a few hundred lines. Cumulative windows, conversion metrics, multi-hop joins, offsets and filling nulls are where a hand-written compiler drifts from dbt. A number that differs from dbt's breaks the one promise this feature makes. |
+| The product, with a stored login | dbt's hosted Semantic Layer, Lightdash, Cube | Queries run as a login the product stores. The product runs a query service, and often a cache. |
+| The warehouse | Snowflake semantic views with its MCP server, Databricks metric views | Queries run under the warehouse's own permissions. Each works on one warehouse only. |
+| The agent, with SQL it was given | `get_metrics_compiled_sql` in dbt's MCP server | No stored login and no query service. The agent needs its own way to reach the warehouse. |
 
-**Recommendation: MetricFlow.** It is a library starfield uses, not a product it builds on: the
-definitions stay in the project's own YAML.
+starfield takes the third, and adds the health of the data behind the number.
 
-- Compiling only needs the dialect and `semantic_manifest.json`, so it runs in its own virtualenv
-  in the runner image, without dbt-core. That avoids pinning a single dbt version across lines
-  1.9 to 1.12.
-- Runs start uploading `semantic_manifest.json` (one line in the runner's `ARTIFACT_NAMES`). A
-  query compiles against the semantic manifest of the latest run in its environment that updates
-  lineage.
+## What the agent gets
 
-## Question 2: who sends the SQL to the warehouse
+A new MCP tool, `metric_sql`, with the same operation in the API. It needs the `metrics:read` scope.
 
-| | A. A runner task per query | B. The API connects itself | C. A query worker (recommended) |
-|---|---|---|---|
-| How | Queue the query like a connection test; a fresh Fargate task claims it. | Node drivers for each warehouse, called from the API process. | The runner image started in a long-lived mode. It claims queries from a queue the way runners claim runs. |
-| First answer | 30–90 s, every time | Warehouse time only | 30–90 s after idle, then warehouse time plus about 1–3 s |
-| Compute cost | About $0.001–0.002 a query | None added | One small Fargate task: about $18–36 a month always on, close to $0 when idle if it stops itself |
-| Credentials | In a claim, to a task with no AWS permissions (as today) | Held in the API's memory and connection pools, for every workspace | In a claim, to a task with no AWS permissions (as today) |
-| Network | Runner egress (as today) | The API connects to hosts that workspace admins type in, over six database protocols. That's the server-side request forgery problem `lib/outbound.ts` solves for webhooks, but much wider. | Runner egress, in its own security group |
-| A runaway query | Its own task | Shares the API's process and connection limits | Its own task |
-| New code | Least | Six drivers, plus a Python sidecar for MetricFlow anyway | A serve loop in the runner, a claim endpoint, one CDK service |
-| Fits an agent mid-conversation | No | Yes | Yes, once warm |
+- **Asks with**: one or more metrics; optionally dimensions to split by, a time grain, a date range,
+  a filter, an order and a limit; and an environment, production by default.
+- **Gets**:
+  - the SQL, in the warehouse's dialect, with full table names for that environment;
+  - each metric's health, the build it is true up to and, when it is not healthy, why;
+  - the project's warning, if its rule for unhealthy metrics attaches one;
+  - one instruction: run the SQL as it is, and give the health with the number.
+- **A held-back metric gets no SQL**, only its state and the reason, as `read_metric` does today.
+- **A request that does not compile** gets the reason. MetricFlow names the metrics and dimensions it
+  does know, so the agent can correct itself.
+- **Every request is logged** as a question: the agent, the metrics, the health it was sent with, and
+  the SQL.
 
-**Recommendation: C, a query worker that stops itself when idle.**
+## How it compiles
 
-- A is too slow for an agent that is in the middle of answering someone.
-- B is fastest, but it moves warehouse credentials and connections into the API and gives the API
-  a new class of outbound connections to defend. And because of question 1, it still needs a
-  Python process next to it.
-- C keeps the security model the runners already have, and reuses their adapters, dbt lines,
-  claim flow and per-run token model. It adds one process that can be warm.
+With **MetricFlow**, dbt's own engine (Apache 2.0 since 0.209.0). Our own compiler would drift from
+dbt on cumulative and conversion metrics, joins and offsets, and a number that differs from dbt's
+breaks the promise.
 
-How the worker runs:
+- **It reads one file**, dbt's `semantic_manifest.json`. Runs start uploading it. A request compiles
+  against the latest one from a run that updates the environment's lineage.
+- **It runs as a child process of the API**: a small Python program that reads a request and writes
+  SQL. It has an empty environment and its own system user, so it holds no secret. It stays up
+  between requests, and the API kills and restarts it if a request takes over five seconds.
+- **No new service, queue or login.** The API image gains Python and about 25 MB of packages. That
+  image is Alpine, where this has not been tried yet.
 
-- **Starting and stopping.** The API launches it when a query is queued and no worker is
-  running, the same way `launchRunners` starts runners. The worker exits after
-  `QUERY_WORKER_IDLE_MINUTES` (default 15) without a query. Setting `0` keeps one always on, for
-  teams that would rather pay about $20 a month than wait for a cold start.
-- **Waiting for the result.** The MCP call waits up to 45 seconds. If the worker is still
-  starting, the tool answers "Starting the query worker; call again in a minute" with a query id.
-  The id is the same for the same request, so calling again picks up the result.
-- **Executing.** Version 1 runs the SQL with `dbt show --inline … --limit 1001 --output json`
-  against a throwaway project, like the connection test. That is one code path for every adapter,
-  with an overhead of a few seconds. Keeping warehouse sessions open inside the worker can come
-  later, if that overhead matters.
+Tested on 2026-12-17 with MetricFlow 0.214.0, outside the API, with a client that refuses every
+warehouse call:
 
-## Limits
+| Question | Result |
+|---|---|
+| Does it need dbt or a warehouse? | Neither. It made no warehouse call. |
+| Which warehouses? | Snowflake, BigQuery, Databricks, Redshift, Postgres and DuckDB each compiled all five test requests: a total, a ratio, a derived metric over a date range, a join with a filter, and two metrics together. |
+| Which dbt lines? | Manifests written by 1.9, 1.10, 1.11 and 1.12 all compiled. |
+| Is the number right? | On DuckDB, all five ran. The total and the ratio matched SQL written by hand, on the example project's small data. The other warehouses' SQL was compiled but not run. |
+| How fast? | 0.8 s to start, then 1 to 7 ms a request, in about 60 MB of memory. |
+| A large project? | 200 semantic models and 600 metrics: 0.6 s to load, 4 ms a request, 96 MB. |
+| A hostile filter? | Refused: MetricFlow renders filters in Jinja's sandbox. |
 
-- **A separate read-only login per environment.** Each environment gets an optional query
-  connection, an expand-only migration. `query_metric` refuses until one is set ("Set a read-only
-  connection for production in Settings"). It never falls back to the build login, which can
-  write.
-- **A timeout**: 30 s by default, at most 120 s, set per project. It is enforced in the warehouse
-  where the warehouse allows it (Snowflake `STATEMENT_TIMEOUT_IN_SECONDS`, Postgres and Redshift
-  `statement_timeout`, BigQuery's job timeout) and always by the worker. The connection smoke
-  tests check each one.
-- **Bytes scanned**: on BigQuery, `maximum_bytes_billed`, 10 GB by default. Elsewhere the timeout
-  and the environment's warehouse size bound the cost.
-- **Rows**: at most 1,000. The worker asks for 1,001, so the answer can say it was cut.
-- **Rate**: per project, two queries running at once and a queue of at most 20. Per token, 30 a
-  minute. A project's daily total shows on the Agents page.
-- **Health first.** The project's rule for unhealthy metrics is applied before compiling. A
-  held-back metric returns its state and the reason, and no query runs. A metric with a warning is
-  queried, and the warning goes with the number.
+## What this gives up
 
-## Caching
+- **An agent with no warehouse access gets no number.** It can still say what the metric means and
+  whether it can be trusted, and hand over the SQL. This is the real cost, and it falls on chat
+  assistants set up without a warehouse tool.
+- **starfield does not see the result.** It logs the SQL it handed out, not the number, and cannot
+  tell whether the agent changed the SQL before running it.
+- **A build can land between the answer and the query.** The answer names its build, so the agent can
+  ask again.
 
-The same question within a build should not cost a second warehouse query.
+**What would change the decision:** teams adopting this whose agents mostly cannot reach the
+warehouse. Running queries would then be an opt-in on top. The compile step and the answer's shape
+stay the same.
 
-- **Key**: the environment; the normalised request (metrics and dimensions sorted, filter, grain,
-  range, order, limit); the MetricFlow version; the hash of the semantic manifest; and, for each
-  model the metric reads, the run that last built it in that environment.
-- **A new build changes the key**, so a cached number is never older than the build the answer
-  says it is true up to.
-- **Data that changes without a build**: a metric that reads a view, or a model over sources that
-  load continuously, also changes between builds. Its entries expire after one hour; others after
-  24 hours. `fresh: true` skips the cache.
-- **Where**: the query row in Postgres keeps the result, at most 1,000 aggregated rows, until the
-  entry expires. A sweep then clears it. The question, SQL, row count, bytes and duration stay
-  for the audit.
+## Ask is separate
 
-This is the one change to the roadmap's promise: aggregated answers, not tables, kept for at most
-a day. A project setting turns result caching off.
+Ask, in the console (milestone 9), does run queries, because a person is waiting in front of it and
+has no other tool. It does so in a session that serves one person, accepts one `SELECT` at a time
+through a login that can only read, and ends with the conversation. Agents do not use it. The
+read-only login per environment ships with Ask, not with `metric_sql`.
 
-## What it shares with `run_query` and Draft as metric
-
-- **`run_query`** uses the same worker, read-only connection, limits and audit, but skips the
-  compile step and is never cached. It stays off until a project allows it.
-- **Draft as metric** compiles against the semantic manifest of its own test build, not the
-  environment's latest. It runs in that build's schema, then compares the number with the answer
-  it came from. So the worker takes "which run's manifest" as an input from the start.
+Draft as metric compares two numbers, so it also runs inside an Ask session.
 
 ## Pull requests, in order
 
-1. **A read-only connection per environment**, plus `semantic_manifest.json` uploads. This is a
-   schema change (expand only) and a Settings change, so a screenshot goes in the PR.
-2. **The query worker**: a `metric_queries` tenant table with row-level security, the claim and
-   result endpoints, the runner's serve mode, the launcher, and the CDK service with its own
-   security group.
-3. **`query_metric`** in the API and over MCP, with the limits, the cache, the audit row, and the
-   count on the Agents page.
-4. **`run_query`**, off by default, with the project setting to allow it.
+1. **Runs upload `semantic_manifest.json`.**
+2. **`metric_sql`** over MCP and in the API: the compile process, the health and the rule, and the
+   question log.
+3. **The SQL on a metric's page** in the console, which milestone 7 lists.
 
-## Decisions
+## Considered and dropped
 
-1. **Aggregated results are cached in Postgres for up to a day**, with a project setting to turn it
-   off. The roadmap's line on what starfield keeps says so.
-2. **The worker stops itself after 15 idle minutes by default.** `QUERY_WORKER_IDLE_MINUTES=0`
-   keeps one always on.
-3. **`query_metric` requires a read-only connection** for the environment, with no fallback to the
-   build login.
+- **starfield runs the query**, in any of three places: a runner task per query (30 to 90 s each), the
+  API itself (every workspace's warehouse login inside the API), or a long-lived query worker (the
+  first version of this design). All three are a query engine.
+- **`run_query`**, read-only SQL over MCP. An agent that can write SQL needs warehouse access, and
+  then it does not need starfield to run it.
+- **Compiling every combination during the build.** A filter or a second dimension multiplies the
+  combinations, and compiling on request takes milliseconds.
