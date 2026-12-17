@@ -1,5 +1,13 @@
-import { AGENT_CLIENTS, type AgentClient, TOKEN_EXPIRY_DAYS } from "@starfield/contracts";
-import { Button, Chip, DrawerContent, Field, Input, toast } from "@starfield/ui";
+import {
+  AGENT_CLIENTS,
+  type AgentClient,
+  BASE_TOKEN_SCOPE,
+  PROJECT_TOKEN_SCOPES,
+  type ProjectTokenScope,
+  TOKEN_EXPIRY_DAYS,
+  TOKEN_SCOPE_LABELS,
+} from "@starfield/contracts";
+import { Button, Checkbox, Chip, DrawerContent, Field, Input, toast } from "@starfield/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Code2, Copy, MousePointer2, SquareTerminal } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -14,10 +22,18 @@ const CLIENT_HINT: Record<AgentClient, string> = {
 };
 const CLIENT_ICON = { claude_code: SquareTerminal, cursor: MousePointer2, other: Code2 };
 
+/** What each scope lets the agent read, in a line under its name. */
+const SCOPE_HINT: Record<ProjectTokenScope, string> = {
+  "metrics:read": "Their definitions and whether each can be trusted right now. Always on.",
+  "models:read": "Each model's columns and tests, and what it is built from.",
+  "runs:read": "Recent runs, what failed in them, and the tests failing now.",
+};
+
 type Connected = { token: string; tokenId: string | null; client: AgentClient; name: string };
 
 /**
- * Connect an agent: a metrics:read token (the create_token settings action, admin only), then the
+ * Connect an agent: a token with metrics:read and any other scopes ticked (the create_token
+ * settings action, admin only), then the
  * one thing to paste for its client, with the token in it. The token is shown only here, and this
  * screen waits for the agent's first question so you know it works.
  */
@@ -34,6 +50,7 @@ export function ConnectAgent({
   const [name, setName] = useState("");
   const [client, setClient] = useState<AgentClient>("claude_code");
   const [days, setDays] = useState<number>(90);
+  const [scopes, setScopes] = useState<Set<ProjectTokenScope>>(() => new Set(PROJECT_TOKEN_SCOPES));
   const [done, setDone] = useState<Connected | null>(null);
 
   // One drawer throughout: once connected, only its body and footer change.
@@ -65,7 +82,7 @@ export function ConnectAgent({
                   {
                     action: "create_token",
                     tokenName: name.trim(),
-                    tokenScope: "metrics:read",
+                    tokenScope: PROJECT_TOKEN_SCOPES.filter((x) => scopes.has(x)).join(" "),
                     tokenExpiryDays: days,
                     tokenClient: client,
                   },
@@ -136,13 +153,32 @@ export function ConnectAgent({
               </div>
             )}
           </Field>
-          <div className="flex flex-col gap-1 rounded-md bg-surface-subtle px-3.5 py-3">
-            <span className="text-sm font-semibold">What it can do</span>
-            <span className="text-sm text-fg-muted">
-              Read this project's metrics, their definitions and their health in every environment.
-              It cannot start runs, change anything or read other projects.
+          <fieldset className="flex flex-col gap-2.5">
+            <legend className="mb-2 text-sm font-semibold">What it can read</legend>
+            {PROJECT_TOKEN_SCOPES.map((x) => (
+              <label key={x} className="flex items-start gap-2.5">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={scopes.has(x)}
+                  disabled={x === BASE_TOKEN_SCOPE}
+                  onCheckedChange={(on) => {
+                    const next = new Set(scopes);
+                    if (on) next.add(x);
+                    else next.delete(x);
+                    setScopes(next);
+                  }}
+                />
+                <span className="flex flex-col">
+                  <span className="font-medium">{TOKEN_SCOPE_LABELS[x]}</span>
+                  <span className="text-xs text-fg-muted">{SCOPE_HINT[x]}</span>
+                </span>
+              </label>
+            ))}
+            <span className="text-xs text-fg-subtle">
+              In every environment of this project. It cannot start runs, change anything, read rows
+              from the warehouse or read other projects.
             </span>
-          </div>
+          </fieldset>
         </div>
       )}
     </DrawerContent>

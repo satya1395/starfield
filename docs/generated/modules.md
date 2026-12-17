@@ -207,7 +207,7 @@ Most depended-on files (change these carefully):
 
 ## apps/api
 
-58 source files in 8 folders. An arrow means "imports from"; the label is how many import statements.
+59 source files in 8 folders. An arrow means "imports from"; the label is how many import statements.
 
 ```mermaid
 flowchart LR
@@ -232,14 +232,14 @@ flowchart LR
   apps_api_auth -->|2| apps_api_lib
   apps_api_dev -->|1| apps_api__root_
   apps_api_dev -->|1| apps_api_lib
-  apps_api_lib -->|21| apps_api__root_
+  apps_api_lib -->|23| apps_api__root_
   apps_api_lib -->|1| apps_api_alerts
   apps_api_lib -->|1| apps_api_auth
-  apps_api_lib -->|2| apps_api_routes
+  apps_api_lib -->|4| apps_api_routes
   apps_api_routes -->|23| apps_api__root_
   apps_api_routes -->|1| apps_api_alerts
   apps_api_routes -->|1| apps_api_auth
-  apps_api_routes -->|95| apps_api_lib
+  apps_api_routes -->|96| apps_api_lib
   apps_api_routes -->|5| apps_api_scheduler
   apps_api_scheduler -->|2| apps_api__root_
   apps_api_scheduler -->|4| apps_api_lib
@@ -264,13 +264,13 @@ Most depended-on files (change these carefully):
 
 | File | Imported by |
 |---|---|
-| [src/db.ts](../../apps/api/src/db.ts) | 35 files |
-| [src/env.ts](../../apps/api/src/env.ts) | 23 files |
+| [src/db.ts](../../apps/api/src/db.ts) | 36 files |
+| [src/env.ts](../../apps/api/src/env.ts) | 24 files |
 | [src/lib/openapi.ts](../../apps/api/src/lib/openapi.ts) | 20 files |
 | [src/lib/http.ts](../../apps/api/src/lib/http.ts) | 18 files |
 | [src/lib/context.ts](../../apps/api/src/lib/context.ts) | 15 files |
 | [src/lib/time.ts](../../apps/api/src/lib/time.ts) | 14 files |
-| [src/routes/mappers.ts](../../apps/api/src/routes/mappers.ts) | 11 files |
+| [src/routes/mappers.ts](../../apps/api/src/routes/mappers.ts) | 12 files |
 | [src/lib/plan.ts](../../apps/api/src/lib/plan.ts) | 8 files |
 | [src/lib/github.ts](../../apps/api/src/lib/github.ts) | 6 files |
 | [src/lib/metrics.ts](../../apps/api/src/lib/metrics.ts) | 6 files |

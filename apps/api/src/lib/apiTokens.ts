@@ -9,7 +9,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import type { ProjectTokenScope } from "@starfield/contracts";
+import { type ProjectTokenScope, tokenScopes } from "@starfield/contracts";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import { getDb, getSystemDb, schema, withTenant } from "../db";
@@ -54,7 +54,7 @@ export async function tokenFor(
     .limit(1);
   if (!row || (row.token.expiresAt && row.token.expiresAt.getTime() <= Date.now()))
     return { status: 401, message: "This token is not valid; it may have been revoked or expired" };
-  if (row.token.scope !== scope)
+  if (!tokenScopes(row.token.scope).includes(scope))
     return { status: 403, message: `This token does not have the ${scope} scope` };
   if (row.project.archived) return { status: 403, message: "This project is archived" };
   return row;

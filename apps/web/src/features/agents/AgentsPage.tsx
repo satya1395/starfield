@@ -36,22 +36,36 @@ export const askedAt = (iso: string) => {
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
-/** What a question asked, in words: "Read gross_sales", "Listed metrics". */
+const mono = (s: string) => <span className="font-mono text-xs">{s}</span>;
+
+/** What a question asked, in words: "Read gross_sales", "Lineage of orders", "Failing tests". */
 export function Asked({ q }: { q: AgentQuestion }) {
-  if (q.tool === "list_metrics") return <span>Listed metrics</span>;
-  if (q.tool === "read_metric" && q.metric)
-    return (
-      <span>
-        Read <span className="font-mono text-xs">{q.metric}</span>
-      </span>
-    );
-  return <span className="font-mono text-xs">{q.tool}</span>;
+  const about = q.metric ?? q.subject;
+  switch (q.tool) {
+    case "list_metrics":
+      return <span>Listed metrics</span>;
+    case "read_metric":
+      return about ? <span>Read {mono(about)}</span> : mono(q.tool);
+    case "search_models":
+      return about ? <span>Searched models for “{about}”</span> : <span>Listed models</span>;
+    case "read_model":
+      return about ? <span>Read model {mono(about)}</span> : mono(q.tool);
+    case "lineage":
+      return about ? <span>Lineage of {mono(about)}</span> : mono(q.tool);
+    case "run_status":
+      return <span>Run status{about ? ` ${about}` : ""}</span>;
+    case "failing_tests":
+      return <span>Failing tests</span>;
+    default:
+      return mono(q.tool);
+  }
 }
 
 const outcomeStatus: Record<AgentOutcome, Status> = {
   ...metricStatus,
   listed: "neutral",
   no_metric: "neutral",
+  not_found: "neutral",
   error: "err",
 };
 
@@ -59,6 +73,7 @@ const outcomeStatus: Record<AgentOutcome, Status> = {
 export function Answer({ q }: { q: AgentQuestion }) {
   if (q.outcome === "listed") return <span className="text-fg-muted">{q.detail}</span>;
   if (q.outcome === "no_metric") return <StatusBadge status="neutral">No such metric</StatusBadge>;
+  if (q.outcome === "not_found") return <StatusBadge status="neutral">Not found</StatusBadge>;
   if (q.outcome === "error")
     return (
       <span className="flex flex-col gap-0.5">

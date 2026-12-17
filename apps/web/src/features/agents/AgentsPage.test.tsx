@@ -71,9 +71,13 @@ describe("AgentsPage", () => {
       expect.stringContaining("Support bot"),
     ]);
     expect(screen.getByText("Waiting for its first question")).toBeInTheDocument();
-    const first = within(questions as HTMLElement).getAllByRole("row")[1] as HTMLElement;
-    expect(within(first).getByText("gross_sales")).toBeInTheDocument();
-    expect(within(first).getByText("Old data")).toBeInTheDocument();
+    const [, first, second] = within(questions as HTMLElement).getAllByRole("row") as HTMLElement[];
+    // A model tool's question says what it asked about and what it found.
+    expect(first?.textContent).toContain("Lineage of gross_sales");
+    expect(first?.textContent).toContain("4 upstream, 0 downstream, 1 not passing");
+    expect(within(second as HTMLElement).getByText("gross_sales")).toBeInTheDocument();
+    expect(within(second as HTMLElement).getByText("Old data")).toBeInTheDocument();
+    expect(screen.getByText("Failing tests")).toBeInTheDocument();
     expect(screen.getByText("No such metric")).toBeInTheDocument();
   });
 
@@ -85,6 +89,7 @@ describe("AgentsPage", () => {
     expect(await within(panel).findByText("Metrics it asks about")).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "average_order" })).toBeInTheDocument();
     expect(within(panel).getByText(/connected by Uma/)).toBeInTheDocument();
+    expect(within(panel).getByText("Reads metrics and runs and tests")).toBeInTheDocument();
     await u.click(within(panel).getByRole("button", { name: /Revoke/ }));
     await u.click(within(panel).getByRole("button", { name: "Revoke" }));
     expect((await screen.findAllByText("Release checker (revoked)")).length).toBeGreaterThan(0);
@@ -96,12 +101,19 @@ describe("AgentsPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "Connect an agent" });
     await u.type(within(drawer).getByRole("textbox", { name: /Name/ }), "My laptop");
     await u.click(within(drawer).getByRole("button", { name: /Cursor/ }));
+    // Metrics are always on; the others are on until unticked.
+    expect(within(drawer).getByRole("checkbox", { name: /^Metrics/ })).toBeDisabled();
+    await u.click(within(drawer).getByRole("checkbox", { name: /^Runs and tests/ }));
     await u.click(within(drawer).getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("My laptop can connect")).toBeInTheDocument();
     const shown = screen.getByRole("dialog", { name: "Connect an agent" });
     expect(within(shown).getByText("Add this to .cursor/mcp.json")).toBeInTheDocument();
     expect(within(shown).getByText(/"Authorization": "Bearer sfp_/)).toBeInTheDocument();
     expect(within(shown).getByText("Waiting for its first question")).toBeInTheDocument();
+    expect(fx.agentsPage().agents.find((a) => a.name === "My laptop")?.scopes).toEqual([
+      "metrics:read",
+      "models:read",
+    ]);
     // Revoked before it asked: the wait stops and says so.
     fx.resetAgents();
     expect(
