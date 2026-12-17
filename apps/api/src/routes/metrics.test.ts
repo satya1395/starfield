@@ -972,6 +972,34 @@ describe("API tokens and the MCP server", () => {
       }),
     );
 
+    // A second agent with the same name is still a second agent, on the page and in the panel.
+    const twin = await settings({
+      action: "create_token",
+      tokenName: "Release checker",
+      tokenScope: "metrics:read",
+      tokenExpiryDays: 30,
+    });
+    const twinToken = ((await twin.json()) as { token: string }).token;
+    const twinCall = { name: "read_metric", arguments: { name: "new_customers" } };
+    for (const id of [1, 2])
+      expect(
+        (await mcp({ jsonrpc: "2.0", id, method: "tools/call", params: twinCall }, {}, twinToken))
+          .status,
+      ).toBe(200);
+    const again = (await (await call(`${base}/metrics?env=prod`)).json()) as MetricList;
+    expect(again.agents?.new_customers).toEqual({
+      questions: (page.agents?.new_customers?.questions ?? 0) + 2,
+      agents: 2,
+    });
+    const both = (await (
+      await call(`${base}/metrics/new_customers?env=prod`)
+    ).json()) as MetricDetail;
+    expect(both.agents?.byAgent.map((a) => [a.name, a.asked])).toEqual([
+      ["Release checker", 2],
+      ["Release checker", panel.agents?.byAgent[0]?.asked],
+    ]);
+    expect(both.agents?.questions).toBe((panel.agents?.questions ?? 0) + 2);
+
     expect((await set({ ...DEFAULT_AGENT_RULE, broken: "nope" })).status).toBe(400);
     expect((await set(DEFAULT_AGENT_RULE)).status).toBe(200);
   });

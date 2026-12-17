@@ -157,6 +157,12 @@ const answeredRead = (scope: Scope, envSlug: string, since: Date) =>
     gte(q.createdAt, since),
   );
 
+/**
+ * One agent: its token, or its name once the token is gone (a revoke sets the token to null). Two
+ * tokens may share a name, so a name alone does not tell agents apart.
+ */
+const agentKey = sql<string>`coalesce(${q.tokenId}::text, 'name:' || ${q.agentName})`;
+
 /** For the Metrics page: per metric, agents' questions about it in this environment, 7 days. */
 export async function readMetricAgents(
   scope: Scope,
@@ -166,7 +172,7 @@ export async function readMetricAgents(
     .select({
       metric: q.metric,
       questions: count(),
-      agents: sql<number>`count(distinct ${q.agentName})`.mapWith(Number),
+      agents: sql<number>`count(distinct ${agentKey})`.mapWith(Number),
     })
     .from(q)
     .where(answeredRead(scope, envSlug, new Date(Date.now() - WEEK_MS)))
@@ -178,40 +184,58 @@ export async function readMetricAgents(
   );
 }
 
-/** For a metric's panel: which agents asked about it here in 7 days, and what the latest got. */
+/**
+ * For a metric's panel: which agents asked about it here in 7 days, and what the latest got. Both
+ * reads are grouped in SQL, so a busy metric costs one row per agent, not one per question.
+ */
 export async function readMetricAgentDetail(
   scope: Scope,
   envSlug: string,
   metric: string,
   heldBack: boolean,
 ): Promise<NonNullable<MetricDetail["agents"]>> {
-  const rows = await getDb()
-    .select()
-    .from(q)
-    .where(and(answeredRead(scope, envSlug, new Date(Date.now() - WEEK_MS)), eq(q.metric, metric)))
-    .orderBy(desc(q.createdAt));
-  // Newest first, so the first row of each agent is its latest question.
-  const byAgent = new Map<string, NonNullable<MetricDetail["agents"]>["byAgent"][number]>();
-  for (const r of rows) {
-    const key = r.tokenId ?? `name:${r.agentName}`;
-    const held = byAgent.get(key);
-    if (held) held.asked += 1;
-    else
-      byAgent.set(key, {
+  const db = getDb();
+  const where = and(
+    answeredRead(scope, envSlug, new Date(Date.now() - WEEK_MS)),
+    eq(q.metric, metric),
+  );
+  const [counts, latest] = await Promise.all([
+    db
+      .select({ key: agentKey, asked: count(), lastAt: max(q.createdAt) })
+      .from(q)
+      .where(where)
+      .groupBy(agentKey),
+    db
+      .selectDistinctOn([agentKey], {
+        key: agentKey,
+        tokenId: q.tokenId,
+        name: q.agentName,
+        outcome: q.outcome,
+        held: q.held,
+      })
+      .from(q)
+      .where(where)
+      .orderBy(agentKey, desc(q.createdAt)),
+  ]);
+  const last = new Map(latest.map((r) => [r.key, r]));
+  const byAgent = counts.flatMap((c) => {
+    const r = last.get(c.key);
+    if (!r || !c.lastAt) return [];
+    return [
+      {
         agentId: r.tokenId,
-        name: r.agentName,
-        asked: 1,
-        lastAt: r.createdAt.toISOString(),
+        name: r.name,
+        asked: c.asked,
+        lastAt: c.lastAt.toISOString(),
         state: MetricHealthState.catch("broken").parse(r.outcome),
         held: r.held,
-      });
-  }
+      },
+    ];
+  });
   return {
-    questions: rows.length,
+    questions: counts.reduce((n, c) => n + c.asked, 0),
     heldBack,
-    byAgent: [...byAgent.values()].sort(
-      (a, b) => b.asked - a.asked || b.lastAt.localeCompare(a.lastAt),
-    ),
+    byAgent: byAgent.sort((a, b) => b.asked - a.asked || b.lastAt.localeCompare(a.lastAt)),
   };
 }
 

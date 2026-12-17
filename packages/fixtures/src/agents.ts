@@ -199,7 +199,7 @@ const answeredRead = (q: AgentQuestionSample, env: string) =>
 export function metricsPage(env: string): MetricList {
   const agents: Record<string, MetricAgents> = {};
   for (const q of AGENT_QUESTION_SAMPLES) {
-    if (!answeredRead(q, env) || !inLastWeek(q) || revoked.has(q.agent) || !q.metric) continue;
+    if (!answeredRead(q, env) || !inLastWeek(q) || !q.metric) continue;
     const names = new Set(
       AGENT_QUESTION_SAMPLES.filter((x) => x.metric === q.metric && answeredRead(x, env)).map(
         (x) => x.agent,
