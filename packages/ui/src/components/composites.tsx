@@ -199,7 +199,8 @@ export function Alert({
   onDismiss,
   className,
 }: {
-  tone?: "err" | "warn" | "ok" | "accent";
+  /** "neutral" is for what is simply so, with nothing wrong: no accent bar, not announced. */
+  tone?: "err" | "warn" | "ok" | "accent" | "neutral";
   title?: ReactNode;
   children?: ReactNode;
   action?: ReactNode;
@@ -211,12 +212,14 @@ export function Alert({
     warn: "bg-warn-subtle border-warn-border text-warn-fg border-l-warn",
     ok: "bg-ok-subtle border-ok-border text-ok-fg border-l-ok",
     accent: "bg-accent-subtle border-accent-border text-accent-fg border-l-accent",
+    neutral: "bg-canvas border-border text-fg",
   }[tone];
   return (
     <div
-      role="alert"
+      role={tone === "neutral" ? "note" : "alert"}
       className={cn(
-        "flex items-start gap-3 rounded-md border border-l-[3px] px-3.5 py-3 text-sm",
+        "flex items-start gap-3 rounded-md border px-3.5 py-3 text-sm",
+        tone !== "neutral" && "border-l-[3px]",
         cls,
         className,
       )}
@@ -253,18 +256,33 @@ export function CodeBlock({
   children,
   className,
   copyText,
+  maxLines,
 }: {
   children: ReactNode;
   className?: string;
+  /** Text with more lines than this starts cut to it, with a button that shows the rest. */
+  maxLines?: number;
   /** When set, a Copy button puts this text on the clipboard. */
   copyText?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const [all, setAll] = useState(false);
+  const lines = maxLines && typeof children === "string" ? children.split("\n") : [];
+  const cut = !all && maxLines !== undefined && lines.length > maxLines;
   return (
     <div className={cn("relative rounded-md bg-console text-console-fg", className)}>
       <pre className="overflow-x-auto px-4 py-3 font-mono text-sm leading-5 whitespace-pre-wrap">
-        {children}
+        {cut ? lines.slice(0, maxLines).join("\n") : children}
       </pre>
+      {cut ? (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="w-full rounded-b-md border-t border-console-border px-4 py-2 text-left text-xs font-medium text-console-fg-strong hover:bg-console-line-hover"
+        >
+          Show all {lines.length} lines
+        </button>
+      ) : null}
       {copyText ? (
         <button
           type="button"

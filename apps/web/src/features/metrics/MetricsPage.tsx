@@ -31,6 +31,7 @@ import { metricsQuery, useActiveRuns } from "@/lib/api/queries";
 import { metricLabel, metricStatus } from "@/lib/status";
 import { useUrlFilter } from "@/lib/useUrlFilter";
 import { MetricPanel } from "./MetricPanel";
+import type { MetricSqlChoice } from "./MetricSqlSection";
 
 /** The page's filter: one per tile; "tests" is a failed test or a test warning. */
 export type MetricsFilter = "all" | "healthy" | "tests" | "old_data" | "broken";
@@ -93,6 +94,7 @@ export function MetricsPage({
   status,
   q: urlQ,
   metric,
+  sql,
   onSearch,
 }: {
   workspace: string;
@@ -101,7 +103,15 @@ export function MetricsPage({
   status: MetricsFilter;
   q: string;
   metric: string | null;
-  onSearch: (patch: { status?: MetricsFilter; q?: string; metric?: string | null }) => void;
+  /** What the open panel's SQL is asked for. */
+  sql: MetricSqlChoice;
+  onSearch: (
+    patch: {
+      status?: MetricsFilter;
+      q?: string;
+      metric?: string | null;
+    } & Partial<MetricSqlChoice>,
+  ) => void;
 }) {
   const { data } = useSuspenseQuery(metricsQuery(workspace, project, env));
   // Health changes when a run finishes: watch the small active-runs endpoint, which refetches the
@@ -293,7 +303,14 @@ export function MetricsPage({
       </Card>
       <Drawer open={metric !== null} onOpenChange={(o) => !o && onSearch({ metric: null })}>
         {metric !== null ? (
-          <MetricPanel workspace={workspace} project={project} env={env} metric={metric} />
+          <MetricPanel
+            workspace={workspace}
+            project={project}
+            env={env}
+            metric={metric}
+            sql={sql}
+            onSql={onSearch}
+          />
         ) : null}
       </Drawer>
     </>

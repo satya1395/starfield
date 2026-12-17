@@ -13,6 +13,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const LONG_SQL = `SELECT
+  DATE_TRUNC('month', order_date) AS metric_time__month
+  , SUM(amount) AS gross_sales
+FROM analytics.marts.orders
+GROUP BY
+  DATE_TRUNC('month', order_date)`;
+
 const strip = "ggggwgfggggwg"
   .split("")
   .map((c) => ({ status: c === "g" ? "ok" : c === "w" ? "warn" : ("err" as const) }) as const);
@@ -146,6 +153,9 @@ export const InlineAlert: Story = {
         Rotate the key in Workspace → Connections before Sep 10.
       </Alert>
       <Alert tone="ok">Key rotated. The new key is in use; the old one is revoked.</Alert>
+      <Alert tone="neutral" title="No SQL for Staging yet">
+        It appears after the next finished run in Staging.
+      </Alert>
     </div>
   ),
 };
@@ -158,6 +168,15 @@ export const Code: Story = {
     >
       {`curl -X POST https://app.example.com/api/workspaces/acme/projects/analytics/jobs/daily_build/actions \\
   -H 'Authorization: Bearer $TOKEN' -d '{"action":"run"}'`}
+    </CodeBlock>
+  ),
+};
+
+/** Longer text starts cut to `maxLines`. Copy always takes all of it. */
+export const LongCode: Story = {
+  render: () => (
+    <CodeBlock className="w-[560px]" maxLines={4} copyText={LONG_SQL}>
+      {LONG_SQL}
     </CodeBlock>
   ),
 };

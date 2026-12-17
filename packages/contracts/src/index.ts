@@ -1232,6 +1232,51 @@ export const MetricSql = z.object({
 });
 export type MetricSql = z.infer<typeof MetricSql>;
 
+/** What a metric's panel asks its SQL for: one row per period, or one total, and one split. */
+export const METRIC_PANEL_GRAINS = ["day", "week", "month", "quarter", "year", "total"] as const;
+export const MetricPanelSqlQuery = z.object({
+  env: z.string().min(1).default("prod"),
+  grain: z.enum(METRIC_PANEL_GRAINS).default("month"),
+  /** A column to split by, as `splits` names it. */
+  split: z.string().min(1).max(200).optional(),
+});
+export type MetricPanelSqlQuery = z.infer<typeof MetricPanelSqlQuery>;
+export type MetricPanelGrain = MetricPanelSqlQuery["grain"];
+
+/** A metric's SQL for a person in the console: what `metric_sql` compiles, and what to know of it. */
+export const MetricPanelSql = z.object({
+  sql: z.string().nullable(),
+  /** Why there is no SQL; null when there is. */
+  missing: z
+    .object({
+      reason: z.enum(["no_build", "branches", "unavailable", "refused"]),
+      detail: z.string(),
+      /** For "branches": the environments that build the project's own metrics. */
+      elsewhere: z.array(z.string()),
+    })
+    .nullable(),
+  /** Whose SQL it is: Snowflake, BigQuery and so on. Null without SQL. */
+  warehouse: z.string().nullable(),
+  /** The run whose metric definitions it was written from. */
+  definedIn: z.object({ id: z.string(), number: z.number().int() }).nullable(),
+  /** The columns it can be split by. A time column (`time`) is split by the period asked for. */
+  splits: z.array(
+    z.object({
+      name: z.string(),
+      label: z.string(),
+      model: z.string().nullable(),
+      time: z.boolean(),
+    }),
+  ),
+  /** Models it reads beyond the metric's own that are not healthy now. */
+  alsoReads: z.array(z.object({ model: z.string(), health: MetricHealth })),
+  /** Tables it reads that no build here reported on. */
+  unchecked: z.array(z.string()),
+  /** Set when the project's rule keeps this SQL from agents: the state, and the joined model in it. */
+  heldBack: z.object({ state: MetricHealthState, model: z.string().nullable() }).nullable(),
+});
+export type MetricPanelSql = z.infer<typeof MetricPanelSql>;
+
 // ---------------------------------------------------------------------------
 // Jobs
 // ---------------------------------------------------------------------------

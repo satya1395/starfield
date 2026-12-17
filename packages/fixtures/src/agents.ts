@@ -12,8 +12,11 @@ import {
   type MetricDetail,
   type MetricHealthState,
   type MetricList,
+  type MetricPanelSql,
+  type MetricPanelSqlQuery,
   type ProjectTokenScope,
 } from "@starfield/contracts";
+import { metricSqlPanel } from "./metricSql";
 import { metricDetail, metricsList } from "./metrics";
 
 /**
@@ -275,6 +278,10 @@ export function metricPanel(name: string, env: string, now = new Date()): Metric
     },
   };
 }
+
+/** The SQL section of a metric's panel, under the rule as it stands. */
+export const metricPanelSql = (name: string, q: MetricPanelSqlQuery): MetricPanelSql | null =>
+  metricSqlPanel(name, q, rule);
 
 export function agentsPage(now = new Date()): AgentsPage {
   return {

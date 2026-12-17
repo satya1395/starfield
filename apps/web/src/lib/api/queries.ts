@@ -50,6 +50,8 @@ import {
   MembersPeoplePage,
   MetricDetail,
   MetricList,
+  MetricPanelSql,
+  type MetricPanelSqlQuery,
   ModelColumns,
   ModelDetail,
   ModelRuns,
@@ -691,6 +693,29 @@ export const metricDetailQuery = (
         MetricDetail,
       ),
     enabled: metric !== null,
+  });
+
+/**
+ * The SQL in a metric's panel. While another period or split of the same metric loads, the last
+ * answer stays (`isPlaceholderData`), so that the menus do not jump.
+ */
+export const metricSqlQuery = (
+  workspace: string,
+  project: string,
+  metric: string,
+  { env, grain, split }: MetricPanelSqlQuery,
+) =>
+  queryOptions({
+    queryKey: ["metrics", workspace, project, env, metric, "sql", grain, split ?? ""] as const,
+    queryFn: () => {
+      const sp = new URLSearchParams({ env, grain, ...(split ? { split } : {}) });
+      return api(
+        `${base(workspace, project)}/metrics/${encodeURIComponent(metric)}/sql?${sp}`,
+        MetricPanelSql,
+      );
+    },
+    placeholderData: (prev, last) =>
+      last?.queryKey[3] === env && last.queryKey[4] === metric ? prev : undefined,
   });
 
 // --- Tests screen ------------------------------------------------------------

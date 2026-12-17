@@ -63,7 +63,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
    Queued connection tests go first ([`claimConnectionTest`](../../apps/api/src/routes/runner.ts#L155)). Then one
    `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)` moves the oldest queued run whose lowercased connection type
    is advertised to `running` and sets `claimed_at`, `heartbeat_at`, `runner_id`, `runner_protocol`. Sample runs need
-   protocol ≥ [`RUNNER_PROTOCOL_SAMPLE`](../../packages/contracts/src/index.ts#L2690). A run waits while another
+   protocol ≥ [`RUNNER_PROTOCOL_SAMPLE`](../../packages/contracts/src/index.ts#L2735). A run waits while another
    run of the same pull request is ahead of it ([`waitsForPullRequest`](../../apps/api/src/lib/runQueue.ts#L11)), since
    both build one schema; the relaunch sweep skips it too. Claim uses the system pool,
    outside any tenant scope.
@@ -73,7 +73,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
    (`job.dbtVersion ?? project.dbtVersion`, [`asDbtLine`](../../packages/contracts/src/index.ts#L44)). Only then does it
    write `started_at`, `runner_token_hash`, `runner_token_expires_at` (24 h) and `dbt_version`, call
    [`startCheck`](../../apps/api/src/lib/checkRuns.ts#L102) and return
-   [`RunSpec`](../../packages/contracts/src/index.ts#L2698). On any throw,
+   [`RunSpec`](../../packages/contracts/src/index.ts#L2743). On any throw,
    [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L387) fails the run (`Could not start: …`, metric
    `RunCouldNotStart`) and the loop tries the next queued run, at most 5 per request, then 204.
 6. **Switch to the run token.** [`ApiClient.for_work`](../../apps/runner/starfield_runner/api.py#L30) sends
@@ -164,12 +164,12 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     relaunches for runs queued over a minute per [`launchDecision`](../../apps/api/src/scheduler/index.ts#L231): wait 3
     min after a launch, at most 3 launches, then `failUnstartableRun` naming the adapter and dbt version nobody offered.
 15. **Read.** [`RunsPage`](../../apps/web/src/features/runs/RunsPage.tsx#L37) uses
-    [`runsQuery`](../../apps/web/src/lib/api/queries.ts#L286) and
-    [`useActiveRuns`](../../apps/web/src/lib/api/queries.ts#L436) (2 s poll while anything runs).
+    [`runsQuery`](../../apps/web/src/lib/api/queries.ts#L288) and
+    [`useActiveRuns`](../../apps/web/src/lib/api/queries.ts#L438) (2 s poll while anything runs).
     [`RunDetailPage`](../../apps/web/src/features/runs/RunDetailPage.tsx#L64) loads
-    [`runDetailQuery`](../../apps/web/src/lib/api/queries.ts#L297), polls
-    [`useRunStatus`](../../apps/web/src/lib/api/queries.ts#L315) at 1 s and refetches everything on the terminal
-    transition, and tails [`stepLogsQuery`](../../apps/web/src/lib/api/queries.ts#L344) with a `since` cursor at 700 ms.
+    [`runDetailQuery`](../../apps/web/src/lib/api/queries.ts#L299), polls
+    [`useRunStatus`](../../apps/web/src/lib/api/queries.ts#L317) at 1 s and refetches everything on the terminal
+    transition, and tails [`stepLogsQuery`](../../apps/web/src/lib/api/queries.ts#L346) with a `since` cursor at 700 ms.
     The failure banner body is the failed step's last ERROR line, else its `sub`, else `runs.result`. Tabs read
     `run_results`; downloads go through [`streamArtifact`](../../apps/api/src/routes/runner.ts#L1112). The Sources tab
     shows dbt's own freshness age (`run_results.freshness_minutes`), falling back to `max_loaded_at` and then to the
@@ -220,8 +220,8 @@ Steps: `pending → run → pass | fail | cancel`, or `pending → skip`.
 | Defined in | Symbols |
 |---|---|
 | Tables | [`runs`](../../packages/db/src/schema.ts#L343), [`runSteps`](../../packages/db/src/schema.ts#L418), [`runLogs`](../../packages/db/src/schema.ts#L439), [`runResults`](../../packages/db/src/schema.ts#L984), [`artifacts`](../../packages/db/src/schema.ts#L1012), [`usageRecords`](../../packages/db/src/schema.ts#L1036), [`connectionTests`](../../packages/db/src/schema.ts#L1054) |
-| Wire types | [`RunnerClaimRequest`](../../packages/contracts/src/index.ts#L2692), [`RunSpec`](../../packages/contracts/src/index.ts#L2698), [`RunnerStepUpdate`](../../packages/contracts/src/index.ts#L2759), [`RunnerLogBatch`](../../packages/contracts/src/index.ts#L2768), [`RunnerResultsBatch`](../../packages/contracts/src/index.ts#L2782), [`RunnerFinish`](../../packages/contracts/src/index.ts#L2814), [`RunnerHeartbeat`](../../packages/contracts/src/index.ts#L2832), [`ConnectionTestSpec`](../../packages/contracts/src/index.ts#L2821) |
-| Protocol versions | [`RUNNER_PROTOCOLS`](../../packages/contracts/src/index.ts#L2687) (API serves), [`PROTOCOL`](../../apps/runner/starfield_runner/api.py#L12) (runner sends); history in [SECURITY.md](../SECURITY.md#runner-protocol-versions-served) |
+| Wire types | [`RunnerClaimRequest`](../../packages/contracts/src/index.ts#L2737), [`RunSpec`](../../packages/contracts/src/index.ts#L2743), [`RunnerStepUpdate`](../../packages/contracts/src/index.ts#L2804), [`RunnerLogBatch`](../../packages/contracts/src/index.ts#L2813), [`RunnerResultsBatch`](../../packages/contracts/src/index.ts#L2827), [`RunnerFinish`](../../packages/contracts/src/index.ts#L2859), [`RunnerHeartbeat`](../../packages/contracts/src/index.ts#L2877), [`ConnectionTestSpec`](../../packages/contracts/src/index.ts#L2866) |
+| Protocol versions | [`RUNNER_PROTOCOLS`](../../packages/contracts/src/index.ts#L2732) (API serves), [`PROTOCOL`](../../apps/runner/starfield_runner/api.py#L12) (runner sends); history in [SECURITY.md](../SECURITY.md#runner-protocol-versions-served) |
 
 **Sample project.** `POST sample-project` creates a `sample=true` project, a DuckDB connection with
 `secret_arn = sample://duckdb` and a `sample_build` job, then calls `createRun`. `profileFor` returns a DuckDB profile

@@ -61,22 +61,25 @@ sequenceDiagram
    [`currentUser`](../../apps/api/src/auth/session.ts#L34), which verifies the signature, joins `sessions` to `users`
    and rejects an expired row; failure is 401 ([`unauthorized`](../../apps/api/src/lib/http.ts#L4)). This runs outside
    any tenant scope, so `getDb()` here is the owner pool.
-7. **Which workspace.** [`requireWorkspace`](../../apps/api/src/lib/context.ts#L35) reads the `:workspace` slug joined
+7. **Which workspace.** [`requireWorkspace`](../../apps/api/src/lib/context.ts#L59) reads the `:workspace` slug joined
    to the caller's membership, still on the owner pool. An unknown slug and a non-member both get 403 ("not a member"),
    so slugs cannot be probed; a `deprovisioned_at` membership is 403. It sets `c.var.tenant` and then wraps **the rest
-   of the request** in [`withTenant`](../../apps/api/src/lib/context.ts#L56).
+   of the request** in [`withTenant`](../../apps/api/src/lib/context.ts#L62).
 8. **The tenant transaction.** [`withTenant`](../../apps/api/src/db.ts#L49) opens one transaction on the app pool
    ([`appDb`](../../apps/api/src/db.ts#L33)), runs `set_config('app.workspace_id', id, true)` (transaction-local), and
    stores the transaction in `AsyncLocalStorage`. Inside it [`getDb`](../../apps/api/src/db.ts#L26) returns that
    transaction; outside it `getDb()` returns the owner pool. Nesting for the same workspace reuses the scope, for another
    throws. [`afterCommit`](../../apps/api/src/db.ts#L79) hooks run after commit, never after a throw.
-9. **Which project and role.** [`requireProject`](../../apps/api/src/lib/context.ts#L68) loads `:project` by slug inside
+9. **Which project and role.** [`requireProject`](../../apps/api/src/lib/context.ts#L74) loads `:project` by slug inside
    the workspace (404 if absent). Workspace `owner`, `admin` and `service` memberships get project `admin`; `member`s
    get the highest of their direct `project_grants` row and any grant whose `group_name` is in `memberships.groups`;
    none is 403. It sets `c.var.project` and `c.var.projectRole`.
-10. **Action checks.** [`requireProjectRole`](../../apps/api/src/lib/context.ts#L119)`("developer" | "admin")` guards
-    project mutations by rank ([`roleRank`](../../apps/api/src/lib/context.ts#L59)).
-    [`requireWorkspaceAdmin`](../../apps/api/src/lib/context.ts#L129) allows only `owner`/`admin` memberships. Route
+   [`requireProjectUnscoped`](../../apps/api/src/lib/context.ts#L130) does steps 7 and 9 in a transaction that ends
+   before the handler starts, for a handler that waits on something slow (a metric's SQL). That handler must open
+   `withTenant` around its own reads.
+10. **Action checks.** [`requireProjectRole`](../../apps/api/src/lib/context.ts#L137)`("developer" | "admin")` guards
+    project mutations by rank ([`roleRank`](../../apps/api/src/lib/context.ts#L65)).
+    [`requireWorkspaceAdmin`](../../apps/api/src/lib/context.ts#L147) allows only `owner`/`admin` memberships. Route
     files compose them as `requireUser, requireWorkspace[, requireProject][, requireProjectRole(...)]`, or via the
     [`guard` / `admin`](../../apps/api/src/routes/workspaceAdmin.ts#L139) tuples in `workspaceAdmin.ts`. Which guard
     each kind of mutation carries:
@@ -115,7 +118,7 @@ sequenceDiagram
     | When does the trial end? | [`trialEnd`](../../apps/api/src/lib/plan.ts#L58) | `overrides.trialEndsAt`, then `workspaces.trial_ends_at`, then `created_at + 30d` |
     | May this workspace run at all? | [`assertCanRun`](../../apps/api/src/lib/plan.ts#L121) | `overrides.runsPaused` first, **on every plan**, refused with the same 402 and the [`RUNS_PAUSED`](../../apps/api/src/lib/plan.ts#L67) sentence |
 
-    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2323), never by the
+    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2368), never by the
     database, and [`overridesOf`](../../apps/api/src/lib/plan.ts#L25) treats a row that does not parse as *no*
     overrides: a hand-written SQL typo must not be the thing that opens a limit. Nothing in the console reads or
     writes this column — it reaches the product only as the numbers `planOf` already returned.
@@ -138,7 +141,7 @@ sequenceDiagram
 16. **Agents: project API tokens and the MCP server.** An agent presents a project token instead of a cookie.
     - *Create and revoke.* Project admins use `create_token` and `revoke_token` in
       [`POST …/settings/actions`](../../apps/api/src/routes/projectSettings.ts#L688). Only a scope in
-      [`PROJECT_TOKEN_SCOPES`](../../packages/contracts/src/index.ts#L1909) (`metrics:read`, `models:read`, `runs:read`)
+      [`PROJECT_TOKEN_SCOPES`](../../packages/contracts/src/index.ts#L1954) (`metrics:read`, `models:read`, `runs:read`)
       and a lifetime in `TOKEN_EXPIRY_DAYS` are accepted. A token holds one or more scopes, stored space-separated in
       `api_tokens.scope`; `parseTokenScopes` always adds `metrics:read`, so every project token can reach the MCP server. [`mintApiToken`](../../apps/api/src/lib/apiTokens.ts#L24) returns
       `sfp_` plus 32 random bytes, once; the row keeps its SHA-256 (`api_tokens.hash`, unique index) and a prefix.
@@ -170,7 +173,7 @@ sequenceDiagram
       `AGENT`, source `MCP`, actor `API token <name>`. The same call writes an `agent_questions` row (tool, metric,
       `subject` for a model or run tool, environment, the health or outcome it was told, whether it carried a warning; the token's name is copied so a
       revoked agent's questions keep it).
-    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L183) answers it for MCP and for
+    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L282) answers it for MCP and for
       [`POST /api/metrics/sql`](../../apps/api/src/routes/metricSql.ts#L1) (same token, log source `API`). It finds the
       environment's newest `semantic_manifest.json` from a finished run, has
       [`lib/metricCompiler.ts`](../../apps/api/src/lib/metricCompiler.ts#L1) compile the request in a child process
@@ -181,6 +184,10 @@ sequenceDiagram
       stored at upload). It is the run's own list, so a later run that is still going changes nothing. A table it does
       not have is named in `unchecked`; a model the project has since renamed or removed gets no SQL until the next build. A metric held back leaves the request with no SQL. One question row per metric, with
       the SQL in `agent_questions.sql`. Why: [design](../design/query-metric.md).
+      [`readPanelSql`](../../apps/api/src/lib/metricSql.ts#L380) gives a project member the same SQL on the metric's
+      panel (`GET …/metrics/:metric/sql`, session sign-in): one period, one column to split by, and the list of columns.
+      It shares `readRequest` and `compileRead` with the agents' answer. It does not hold back: it says when agents do
+      not get the SQL, and records no question.
     - *The rule for unhealthy metrics.* `projects.agent_rule` (null: the defaults in contracts'
       `DEFAULT_AGENT_RULE`) says, per state, whether agents get a metric with a warning or have it
       held back; [`readAgentRule`](../../apps/api/src/lib/agentReads.ts#L45) fills in the defaults. A held-back
@@ -279,14 +286,14 @@ test; enforcement is the middleware in `context.ts`, which re-implements the sam
 `requireOwner` check for the owner role, and routes pick the guard by hand. Changing a rule here changes nothing until
 the route's guard changes with it.
 
-**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2303): 30 days, 3 projects, 3 repositories, 4
+**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2348): 30 days, 3 projects, 3 repositories, 4
 non-CI environments, 100 compute minutes. `team` has no limits. A row with a null `trial_ends_at` ends 30 days after
 `created_at` ([`trialEnd`](../../apps/api/src/lib/plan.ts#L58)). Each of those numbers is a *default*: an operator may
 override it per workspace (step 13 above).
 
 **Overrides.** `workspaces.overrides` (nullable jsonb,
 [`0025_workspace_overrides.sql`](../../packages/db/drizzle/0025_workspace_overrides.sql#L9)) holds
-[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2323): the four limit names spelled exactly as in
+[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2368): the four limit names spelled exactly as in
 `TRIAL_LIMITS`, plus `trialEndsAt`, `plan`, `runsPaused`, `flags` and `note`. Null means "every default applies", which
 is what every row meant before the column existed. It is written only by `/api/staff/*` or by SQL, and it is covered by
 the `tenant` policy like the rest of the `workspaces` row.
@@ -339,10 +346,10 @@ the `tenant` policy like the rest of the `workspaces` row.
 - **Add or change a permission**: add the `Action` and its rule in
   [`authz.ts`](../../packages/contracts/src/authz.ts#L14) and its test, then enforce it with the matching middleware in
   [`context.ts`](../../apps/api/src/lib/context.ts#L99) on each route, since nothing calls `can()` at runtime.
-- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2303) and the
+- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2348) and the
   `WorkspacePlan` contract, the count to [`planOf`](../../apps/api/src/lib/plan.ts#L75), an `assertCan…` that throws
   `planLimit`, and call it before the first write in the route; background callers must catch 402 like the scheduler.
-  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2323) and in
+  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2368) and in
   [`limitsOf`](../../apps/api/src/lib/plan.ts#L44), so an operator can move it without a deploy; read `limitsOf(ws)`, never
   `TRIAL_LIMITS` directly.
 - **Add a staff route**: in [`staff.ts`](../../apps/api/src/routes/staff.ts#L1) with `guard: requireStaff` and
@@ -385,6 +392,8 @@ seeded); unset they skip, set but unreachable [`test-setup.ts`](../../apps/api/s
   revoked agent's questions, and the audit log reads `TOKEN` and `AGENT` rows. A token with `models:read` and
   `runs:read` lists and calls the model and run tools; one without them sees three tools and is told the scope it needs.
   `metric_sql` compiles with the real compiler: health of joined tables, held-back metrics, refusals, and the HTTP route.
+  The panel's SQL: the columns to split by, each reason there is none, who may read it, and that no transaction is open
+  during a compile.
 - [`metricCompiler.test.ts`](../../apps/api/src/lib/metricCompiler.test.ts): the compiler's client against a stand-in
   that crashes or writes nonsense. The compiler's own tests
   ([`test_compiler.py`](../../apps/api/metric-compiler/tests/test_compiler.py)) run its SQL on DuckDB.

@@ -22,6 +22,7 @@ import { useProjectNav } from "@/features/shell/useProjectNav";
 import { metricDetailQuery } from "@/lib/api/queries";
 import { relativeTime } from "@/lib/github";
 import { metricLabel, metricStatus } from "@/lib/status";
+import { type MetricSqlChoice, MetricSqlSection } from "./MetricSqlSection";
 import { HealthStrip } from "./MetricsPage";
 
 const stepStatus: Record<MetricLineageStep["status"], Status> = {
@@ -172,11 +173,16 @@ export function MetricPanel({
   project,
   env,
   metric,
+  sql,
+  onSql,
 }: {
   workspace: string;
   project: string;
   env: string;
   metric: string;
+  /** The period and split of its SQL. */
+  sql: MetricSqlChoice;
+  onSql: (patch: Partial<MetricSqlChoice>) => void;
 }) {
   const {
     data: m,
@@ -273,6 +279,17 @@ export function MetricPanel({
             ]}
           />
         </section>
+
+        <MetricSqlSection
+          workspace={workspace}
+          project={project}
+          env={env}
+          envName={m.environment.name}
+          metric={m.name}
+          choice={sql}
+          onChoice={onSql}
+          go={go}
+        />
 
         <section className="flex flex-col gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">

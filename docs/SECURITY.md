@@ -335,7 +335,9 @@ session cookie.
   audited too.
 - **A metric's SQL is written by starfield and run by the agent** (`metric_sql`), so a token never
   reaches the warehouse. The request holds no SQL: filter values are quoted for the warehouse, and
-  names must be ones the project defines. The SQL given out is stored with the question.
+  names must be ones the project defines. The SQL given out is stored with the question. Anyone who
+  can read the project sees the same SQL on the metric's page, also when the project's rule holds it
+  back from agents: that rule stops an agent quoting a wrong figure, it does not hide the definition.
 - **The compiler is a separate process** (`apps/api/metric-compiler`), because it parses projects'
   files and agents' requests with a large library. It gets an empty environment and, in the image,
   its own system user, so it can read neither the API's secrets nor its memory; `doas` lets the API

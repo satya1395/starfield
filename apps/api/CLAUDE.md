@@ -20,7 +20,7 @@ parsing (`safeParse`, a `.catch()` fallback, a bespoke error message) rather tha
   `process.env` once per module registry and an earlier file in the worker may already have loaded
   it. The full suite runs together in CI, so this is enforced by CI.
 - After adding or moving a route, run `pnpm docs:gen` from the root.
-- `metric-compiler/` is a Python project of its own (MetricFlow, for `metric_sql`): `uv sync` in it
+- `metric-compiler/` is a Python project of its own (MetricFlow, for `metric_sql` and a metric's page): `uv sync` in it
   once, `uv run pytest -q` after a change. The API's test that compiles a metric skips without it,
   except in CI. Never pass text from a request into its SQL: `literal()` writes every value.
 
@@ -35,6 +35,8 @@ parsing (`safeParse`, a `.catch()` fallback, a bespoke error message) rather tha
 - A workspace request is one transaction. A thrown `HTTPException` (including a 402 from a plan
   check) rolls back every earlier write, audit rows included: run `assertCan*` before the first
   write, send side effects through `afterCommit`, and do not catch SQL errors inside the scope.
+- A handler that waits on something slow (the metric compiler) must not hold that transaction: guard it
+  with `requireProjectUnscoped` and open `withTenant` around each of its own reads.
 - Background loops open `withTenant(row.workspaceId, …)` per unit of work and catch 402s there.
   Nesting `withTenant` for a different workspace throws.
 - Middleware order is `requireUser` → `requireWorkspace` → `requireProject` → `requireProjectRole`
