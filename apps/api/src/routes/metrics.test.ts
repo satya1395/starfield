@@ -7,7 +7,7 @@ import {
   type MetricList,
   RUNNER_PROTOCOL_CURRENT,
 } from "@starfield/contracts";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
@@ -1002,6 +1002,151 @@ describe("API tokens and the MCP server", () => {
 
     expect((await set({ ...DEFAULT_AGENT_RULE, broken: "nope" })).status).toBe(400);
     expect((await set(DEFAULT_AGENT_RULE)).status).toBe(200);
+  });
+
+  it("gives a token with models:read and runs:read the model and run tools", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    expect(
+      (
+        await settings({
+          action: "create_token",
+          tokenName: "Investigator",
+          tokenScope: "metrics:write",
+          tokenExpiryDays: 30,
+        })
+      ).status,
+    ).toBe(400);
+    // Asked out of order and without metrics:read: stored in order, with metrics:read added.
+    const res = await settings({
+      action: "create_token",
+      tokenName: "Investigator",
+      tokenScope: "runs:read models:read",
+      tokenExpiryDays: 30,
+    });
+    expect(res.status).toBe(200);
+    const wide = ((await res.json()) as { token: string }).token;
+    const [row] = await getSystemDb()
+      .select({ scope: schema.apiTokens.scope })
+      .from(schema.apiTokens)
+      .where(eq(schema.apiTokens.hash, createHash("sha256").update(wide).digest("hex")));
+    expect(row?.scope).toBe("metrics:read models:read runs:read");
+
+    let id = 1000;
+    const rpcAs = async (bearer: string, method: string, params?: unknown) =>
+      (await (await mcp({ jsonrpc: "2.0", id: ++id, method, params }, {}, bearer)).json()) as {
+        result: Record<string, unknown> & {
+          structuredContent: Record<string, unknown>;
+          isError: boolean;
+        };
+      };
+    const use = async (name: string, args: Record<string, unknown> = {}, bearer = wide) =>
+      (await rpcAs(bearer, "tools/call", { name, arguments: args })).result;
+
+    const tools = (await rpcAs(wide, "tools/list")).result as unknown as {
+      tools: { name: string }[];
+    };
+    expect(tools.tools.map((t) => t.name)).toEqual([
+      "list_metrics",
+      "read_metric",
+      "search_models",
+      "read_model",
+      "lineage",
+      "run_status",
+      "failing_tests",
+    ]);
+    const init = (await rpcAs(wide, "initialize", { protocolVersion: "2025-06-18" })).result;
+    expect(init.instructions).toMatch(/follow its model upstream with lineage/);
+
+    // The metrics-only token sees two tools, and is told why it cannot call the others.
+    const narrow = (await rpcAs(token, "tools/list")).result as unknown as {
+      tools: { name: string }[];
+    };
+    expect(narrow.tools).toHaveLength(2);
+    const refused = await use("search_models", {}, token);
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.structuredContent)).toContain("models:read");
+
+    const search = (await use("search_models", { query: "orders" })).structuredContent as {
+      models: { name: string; lastBuild: string; url: string }[];
+    };
+    expect(search.models[0]?.name).toBe("orders");
+    expect(search.models.map((m) => m.name)).toContain("stg_orders");
+    expect(search.models[0]?.url).toMatch(/\/w\/metrics-test\/p\/shop\/models\/orders\?env=prod$/);
+
+    const model = (await use("read_model", { name: "orders" })).structuredContent as {
+      name: string;
+      columns: unknown[];
+      builtFrom: { name: string }[];
+      builtOn: { name: string }[];
+      metrics: { name: string; state: string }[];
+      lastBuild: { summary: string };
+    };
+    expect(model.name).toBe("orders");
+    expect(Array.isArray(model.columns)).toBe(true);
+    expect(model.builtFrom.map((n) => n.name)).toContain("stg_orders");
+    expect(model.builtOn.map((n) => n.name)).toContain("customers");
+    expect(model.metrics.map((m) => m.name)).toContain("gross_sales");
+    expect(model.lastBuild.summary).toMatch(/^Built /);
+
+    const lineage = (await use("lineage", { name: "customers", direction: "upstream" }))
+      .structuredContent as { nodes: { name: string; direction: string; distance: number }[] };
+    expect(lineage.nodes[0]).toEqual(expect.objectContaining({ name: "customers", distance: 0 }));
+    expect(lineage.nodes.find((n) => n.name === "orders")).toEqual(
+      expect.objectContaining({ direction: "upstream", distance: 1 }),
+    );
+    expect(lineage.nodes.find((n) => n.name === "stg_orders")?.distance).toBe(2);
+    expect(lineage.nodes.some((n) => n.direction === "downstream")).toBe(false);
+
+    const run = (await use("run_status", { run: 2 })).structuredContent as {
+      run: { number: number; status: string; problems: { name: string; status: string }[] };
+    };
+    expect(run.run.number).toBe(2);
+    expect(run.run.problems).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "not_null_orders_amount", status: "fail" }),
+        expect.objectContaining({ name: "customers", status: "skipped" }),
+      ]),
+    );
+    const latest = (await use("run_status")).structuredContent as {
+      recent: { number: number }[];
+      run: { number: number };
+    };
+    expect(latest.run.number).toBeGreaterThanOrEqual(2);
+    expect(latest.recent.length).toBeGreaterThan(0);
+
+    const failing = (await use("failing_tests")).structuredContent as {
+      environment: { slug: string };
+      tests: { name: string; status: string }[];
+    };
+    const now = await getSystemDb()
+      .select({ name: schema.tests.name })
+      .from(schema.tests)
+      .where(
+        and(
+          eq(schema.tests.projectId, ids.project),
+          inArray(schema.tests.status, ["fail", "warn"]),
+        ),
+      );
+    expect(failing.environment.slug).toBe("prod");
+    expect(new Set(failing.tests.map((t) => t.name))).toEqual(new Set(now.map((t) => t.name)));
+
+    // A model that does not exist is an answer, recorded as not found with what was asked.
+    const missing = await use("read_model", { name: "nope" });
+    expect(missing.isError).toBe(true);
+    expect((await use("run_status", { run: 99_999 })).isError).toBe(true);
+    const agents = (await (await call(`${base}/agents`)).json()) as {
+      agents: { name: string; scopes: string[] }[];
+      recent: { tool: string; subject: string | null; outcome: string }[];
+    };
+    expect(agents.agents.find((a) => a.name === "Investigator")?.scopes).toEqual([
+      "metrics:read",
+      "models:read",
+      "runs:read",
+    ]);
+    expect(agents.recent[1]).toEqual(
+      expect.objectContaining({ tool: "read_model", subject: "nope", outcome: "not_found" }),
+    );
+    expect(agents.recent.find((q) => q.tool === "lineage")?.subject).toBe("customers");
   });
 
   it("refuses requests without a working token of the right scope", async (ctx) => {

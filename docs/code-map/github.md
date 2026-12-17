@@ -163,7 +163,7 @@ repository, `checks: write`.
 
 | Where | What | Written by |
 |---|---|---|
-| [`github_installations`](../../packages/db/src/schema.ts#L926) | PK `installation_id` (GitHub's id, so one workspace per installation); `workspace_id`, `account_login`, `account_type`, `repository_selection`, `repository_count`, `suspended_at`, `connected_by` | setup callback (insert/upsert, deletes the workspace's other rows); `installation` webhook (patch; `deleted` removes it); `installation_repositories` (count) |
+| [`github_installations`](../../packages/db/src/schema.ts#L929) | PK `installation_id` (GitHub's id, so one workspace per installation); `workspace_id`, `account_login`, `account_type`, `repository_selection`, `repository_count`, `suspended_at`, `connected_by` | setup callback (insert/upsert, deletes the workspace's other rows); `installation` webhook (patch; `deleted` removes it); `installation_repositories` (count) |
 | [`projects`](../../packages/db/src/schema.ts#L194) `.installation_id`, `.github_disconnected_at` | the installation to mint clone and check tokens from; set when the repository left the installation | project create; setup re-link; `installation` `deleted` (nulls id, sets disconnected); `installation_repositories` removed/added |
 | `projects.repo_full_name`, `repo_branch`, `repo_subdirectory` | what webhooks match on and what the runner clones | wizard; Repository page ([`PUT …/repository/settings`](../../apps/api/src/routes/projectSettings.ts#L447)) |
 | [`runs`](../../packages/db/src/schema.ts#L343) `.kind`, `.git_sha`, `.pr_number`, `.check_run_id`, `.check_head_sha` | `ci`/`merge` run identity and the check to PATCH | `createRun`, `openCheck` |

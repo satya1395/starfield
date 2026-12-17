@@ -159,7 +159,7 @@ Throughout:
 
 ### 8. Connect any agent
 
-- **API tokens** for a project or a workspace, with a scope (metrics; models and lineage; runs),
+- **API tokens** for a project or a workspace, with scopes (metrics; models and lineage; runs),
   an expiry, and a name such as "Release checker". They are checked on every request, and turning
   one off works at once.
 - **An MCP server** at `/api/mcp` that authenticates with those tokens. Its tools:

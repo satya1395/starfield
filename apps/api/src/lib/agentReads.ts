@@ -7,10 +7,11 @@ import {
   type AgentSummary,
   type AgentsPage,
   agentRuleOf,
+  BASE_TOKEN_SCOPE,
   type MetricAgents,
   type MetricDetail,
   MetricHealthState,
-  type PROJECT_TOKEN_SCOPES,
+  tokenScopes,
 } from "@starfield/contracts";
 import { and, count, desc, eq, gte, inArray, isNotNull, max, notInArray, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
@@ -19,7 +20,6 @@ import { readMetricList } from "./metricReads";
 
 type Scope = { workspaceId: string; projectId: string };
 
-const AGENT_SCOPE: (typeof PROJECT_TOKEN_SCOPES)[number] = "metrics:read";
 const WEEK_MS = 7 * 86_400_000;
 const RECENT = 20;
 
@@ -33,6 +33,7 @@ const toQuestion = (r: typeof q.$inferSelect): AgentQuestion => ({
   agentName: r.agentName,
   tool: r.tool,
   metric: r.metric,
+  subject: r.subject,
   environment: r.environmentName,
   environmentSlug: r.environmentSlug,
   outcome: AgentOutcome.catch("error").parse(r.outcome),
@@ -67,6 +68,7 @@ async function agentRows(scope: Scope, tokenId?: string): Promise<AgentSummary[]
       createdBy: schema.users.name,
       createdAt: t.createdAt,
       expiresAt: t.expiresAt,
+      scope: t.scope,
     })
     .from(t)
     // The creator's name through their membership of this workspace (users has no RLS).
@@ -82,7 +84,8 @@ async function agentRows(scope: Scope, tokenId?: string): Promise<AgentSummary[]
       and(
         eq(t.workspaceId, scope.workspaceId),
         eq(t.projectId, scope.projectId),
-        eq(t.scope, AGENT_SCOPE),
+        // Every token that can reach the MCP server; it may hold more scopes besides.
+        sql`${BASE_TOKEN_SCOPE} = any(string_to_array(${t.scope}, ' '))`,
         tokenId ? eq(t.id, tokenId) : undefined,
       ),
     )
@@ -123,6 +126,7 @@ async function agentRows(scope: Scope, tokenId?: string): Promise<AgentSummary[]
       lastQuestionAt: l ? new Date(l).toISOString() : null,
       questions: w?.questions ?? 0,
       warned: w?.warned ?? 0,
+      scopes: tokenScopes(x.scope),
     };
   });
   return rows.sort(

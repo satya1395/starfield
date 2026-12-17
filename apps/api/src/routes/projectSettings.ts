@@ -14,6 +14,7 @@ import {
   ProjectSettingsMembersTab,
   ProjectSettingsPage,
   ProjectSettingsTokensTab,
+  parseTokenScopes,
   RepositoryPage,
   RepositorySettings,
   TOKEN_EXPIRY_DAYS,
@@ -790,9 +791,11 @@ export const projectSettingsRoutes = newRouter<Vars>()
               .where(eq(schema.memberships.id, membership.id));
           break;
         case "create_token": {
-          // Only scopes a route accepts: a token that could never authenticate is not offered.
-          const scope = PROJECT_TOKEN_SCOPES.find((s) => s === body.tokenScope);
-          if (!scope) throw badRequest(`Scope must be one of ${PROJECT_TOKEN_SCOPES.join(", ")}`);
+          // Only scopes a route accepts, space-separated; every token gets the base scope, so it
+          // can always reach the MCP server.
+          const scopes = body.tokenScope?.trim() ? parseTokenScopes(body.tokenScope) : null;
+          if (!scopes) throw badRequest(`Scopes must be among ${PROJECT_TOKEN_SCOPES.join(", ")}`);
+          const scope = scopes.join(" ");
           const name = body.tokenName?.trim() ?? "";
           if (!name) throw badRequest("Give the token a name");
           const days = body.tokenExpiryDays ?? 90;

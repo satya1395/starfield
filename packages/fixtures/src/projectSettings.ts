@@ -1,15 +1,17 @@
-import type {
-  EnvironmentConfig,
-  EnvironmentInput,
-  EnvironmentsAction,
-  EnvironmentsPage,
-  ProjectBadges,
-  ProjectSettingsAction,
-  ProjectSettingsMembersTab,
-  ProjectSettingsPage,
-  ProjectSettingsTokensTab,
-  RepositoryPage,
-  RepositorySettings,
+import {
+  BASE_TOKEN_SCOPE,
+  type EnvironmentConfig,
+  type EnvironmentInput,
+  type EnvironmentsAction,
+  type EnvironmentsPage,
+  type ProjectBadges,
+  type ProjectSettingsAction,
+  type ProjectSettingsMembersTab,
+  type ProjectSettingsPage,
+  type ProjectSettingsTokensTab,
+  parseTokenScopes,
+  type RepositoryPage,
+  type RepositorySettings,
 } from "@starfield/contracts";
 import { connectAgent, revokeAgent, setAgentRule } from "./agents";
 import { connections, members } from "./workspaceFixtures";
@@ -360,15 +362,16 @@ export function projectSettingsAction(body: ProjectSettingsAction): {
     case "create_token": {
       const token = `sfp_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
       const tokenId = `tok_${tokSeq++}`;
-      const scope = body.tokenScope ?? "metrics:read";
-      if (scope === "metrics:read")
-        connectAgent({
-          id: tokenId,
-          name: body.tokenName?.trim() || "New agent",
-          prefix: `${token.slice(0, 10)}…`,
-          client: body.tokenClient ?? null,
-          days: body.tokenExpiryDays ?? 90,
-        });
+      const scopes = parseTokenScopes(body.tokenScope ?? "") ?? [BASE_TOKEN_SCOPE];
+      const scope = scopes.join(" ");
+      connectAgent({
+        id: tokenId,
+        name: body.tokenName?.trim() || "New agent",
+        prefix: `${token.slice(0, 10)}…`,
+        client: body.tokenClient ?? null,
+        days: body.tokenExpiryDays ?? 90,
+        scopes,
+      });
       tokens = [
         ...tokens,
         {

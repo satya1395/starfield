@@ -208,14 +208,15 @@ DuckDB.
 
 Yes. starfield has an MCP server at `/api/mcp`, so the assistant a team already uses (Claude,
 ChatGPT, Cursor or its own) can read a project's metrics, their definitions and whether each can
-be trusted right now, with a project token the team controls (Settings, then Tokens, scope
-`metrics:read`). For Claude Code:
+be trusted right now, and, if the token allows, its models, lineage, runs and failing tests. The
+token is one the team controls (the project's Agents page, or Settings, then Tokens). For Claude
+Code:
 
 ```bash
 claude mcp add --transport http starfield https://<your-console>/api/mcp --header "Authorization: Bearer <token>"
 ```
 
-Models and run results follow (milestone 8 on the [roadmap](ROADMAP.md)). starfield does not
+Querying a metric's value follows (milestone 8 on the [roadmap](ROADMAP.md)). starfield does not
 call an LLM for it.
 The engineers' Ask in milestone 9 uses the LLM provider and key your company chooses.
 

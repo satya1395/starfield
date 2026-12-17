@@ -798,7 +798,7 @@ async function main() {
       expiresAt: null,
     })),
   ]);
-  // Agents: metrics:read tokens with the questions they asked (fixtures/agents.ts). Seeded tokens
+  // Agents: tokens with metrics:read (and some with models:read or runs:read), with the questions they asked (fixtures/agents.ts). Seeded tokens
   // have no hash, so they cannot authenticate; create one in the console to try the MCP server.
   const umaId = uid("uma@acme.com");
   const agentTokens = await db
@@ -809,7 +809,7 @@ async function main() {
         projectId: analytics.id,
         name: a.name,
         prefix: a.prefix,
-        scope: "metrics:read",
+        scope: a.scopes.join(" "),
         client: a.client,
         createdByUserId: umaId ?? null,
         createdAt: new Date(NOW.getTime() - a.createdDaysAgo * 86_400_000),
@@ -830,6 +830,7 @@ async function main() {
         agentName: sample?.name ?? q.agent,
         tool: q.tool,
         metric: q.metric,
+        subject: q.subject,
         environmentSlug: q.env,
         environmentName: agentEnvNames[q.env],
         outcome: q.outcome,

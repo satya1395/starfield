@@ -1,25 +1,38 @@
 import {
-  type AgentOutcome,
   agentGuidance,
   heldBackGuidance,
   isHeldBack,
   MCP_PATH,
   type MetricHealth,
+  tokenScopes,
 } from "@starfield/contracts";
-import { and, asc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getDb, schema } from "../db";
 import { env } from "../env";
 import { readAgentRule } from "../lib/agentReads";
+import {
+  type Answer,
+  type Asked,
+  callScopedTool,
+  environmentNamed as environmentOf,
+  missingScope,
+  SCOPE_INSTRUCTIONS,
+  SCOPED_TOOLS,
+  scopeOfTool,
+  ToolError,
+} from "../lib/agentTools";
 import { type Refusal, requireApiToken, type TokenVars } from "../lib/apiTokens";
 import { readMetricDetail, readMetricList } from "../lib/metricReads";
 import { defineRoute, newRouter } from "../lib/openapi";
 
 /**
  * The MCP server (Model Context Protocol, Streamable HTTP transport) that lets any agent read the
- * project's metric layer with a project API token of scope `metrics:read`.
+ * project's metric layer with a project API token of scope `metrics:read`, and, when its token
+ * also holds them, models and lineage (`models:read`) and runs and failing tests (`runs:read`):
+ * those tools live in `lib/agentTools.ts`. A token sees only the tools its scopes allow.
  *
  * Stateless: every POST carries one JSON-RPC message and gets one JSON answer; there is no
  * session, and no server-sent event stream (GET answers 405, which the transport allows). The
@@ -111,30 +124,6 @@ const toolResult = (value: unknown, isError = false) => ({
   isError,
 });
 
-/** What one call asked and was told, as the Agents page stores it. */
-type Asked = {
-  metric?: string | null;
-  environment?: { slug: string; name: string } | null;
-  outcome: AgentOutcome;
-  warned?: boolean;
-  held?: boolean;
-  detail?: string | null;
-};
-
-/** A mistake the agent can read and correct; `line` is what the audit log says about it. */
-class ToolError extends Error {
-  constructor(
-    message: string,
-    readonly line?: string,
-    readonly asked?: Asked,
-  ) {
-    super(message);
-  }
-}
-
-/** A tool's answer, the audit line that records it, and what it asked. */
-type Answer = { value: unknown; line: string; asked: Asked };
-
 type TokenContext = Context<{ Variables: TokenVars }>;
 
 /** The audit row and the agent question for one tool call, in the request's transaction. */
@@ -167,6 +156,7 @@ async function record(c: TokenContext, tool: string, text: string, asked: Asked)
     agentName: token.name,
     tool,
     metric: asked.metric ?? null,
+    subject: asked.subject ?? null,
     environmentSlug: asked.environment?.slug ?? null,
     environmentName: asked.environment?.name ?? null,
     outcome: asked.outcome,
@@ -176,29 +166,16 @@ async function record(c: TokenContext, tool: string, text: string, asked: Asked)
   });
 }
 
-/** The environment's slug and name, or a tool error that lists the ones there are. */
-async function environmentNamed(c: TokenContext, slug: string) {
-  const p = c.get("project");
-  const rows = await getDb()
-    .select({ slug: schema.environments.slug, name: schema.environments.name })
-    .from(schema.environments)
-    .where(
-      and(
-        eq(schema.environments.workspaceId, p.workspaceId),
-        eq(schema.environments.projectId, p.id),
-      ),
-    )
-    .orderBy(asc(schema.environments.slug));
-  const found = rows.find((r) => r.slug === slug);
-  if (!found)
-    throw new ToolError(
-      `No environment "${slug}". This project's environments: ${rows.map((r) => r.slug).join(", ")}.`,
-    );
-  return found;
-}
+const environmentNamed = (c: TokenContext, slug: string) => environmentOf(c.get("project"), slug);
 
 async function callTool(c: TokenContext, name: string, args: unknown): Promise<Answer> {
   const p = c.get("project");
+  const needs = scopeOfTool(name);
+  if (needs) {
+    if (!tokenScopes(c.get("token").scope).includes(needs))
+      throw new ToolError(missingScope(name, needs));
+    return callScopedTool({ project: p, workspaceSlug: c.get("workspace").slug }, name, args);
+  }
   const scope = { workspaceId: p.workspaceId, projectId: p.id };
   const metricUrl = (envSlug: string, metric: string) =>
     `${env.PUBLIC_ORIGIN}/w/${c.get("workspace").slug}/p/${p.slug}/metrics?${new URLSearchParams({ env: envSlug, metric })}`;
@@ -342,13 +319,23 @@ export const mcpRoutes = newRouter<TokenVars>()
             protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: "starfield", title: "starfield metrics", version: "1.0.0" },
-            instructions: INSTRUCTIONS,
+            instructions: [
+              INSTRUCTIONS,
+              ...tokenScopes(c.get("token").scope).flatMap((s) => SCOPE_INSTRUCTIONS[s] ?? []),
+            ].join("\n"),
           });
         }
         case "ping":
           return result({});
         case "tools/list":
-          return result({ tools: TOOLS });
+          return result({
+            tools: [
+              ...TOOLS,
+              ...SCOPED_TOOLS.filter((t) =>
+                tokenScopes(c.get("token").scope).includes(t.scope),
+              ).map((t) => t.tool),
+            ],
+          });
         case "tools/call": {
           // Every outcome is recorded here, failures included, so the log holds every call.
           const name = String(msg.params?.name ?? "");

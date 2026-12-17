@@ -782,6 +782,7 @@ export const apiTokens = pgTable(
     name: text("name").notNull(),
     prefix: text("prefix").notNull(),
     hash: text("hash").notNull().default(""),
+    /** One or more scopes, space-separated (`metrics:read models:read`); see contracts. */
     scope: text("scope").notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
@@ -817,6 +818,8 @@ export const agentQuestions = pgTable(
     tool: text("tool").notNull(),
     /** read_metric's metric; null for list_metrics. */
     metric: text("metric"),
+    /** What a model or run tool asked about: a model's name, a search, a run number. */
+    subject: text("subject"),
     /** The environment's slug and name; null when the call failed before choosing one. */
     environmentSlug: text("environment_slug"),
     environmentName: text("environment_name"),

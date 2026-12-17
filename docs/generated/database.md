@@ -266,6 +266,7 @@ erDiagram
 | agent_name | text |  |  |  |
 | tool | text |  |  |  |
 | metric | text | null |  |  |
+| subject | text | null |  |  |
 | environment_slug | text | null |  |  |
 | environment_name | text | null |  |  |
 | outcome | text |  |  |  |

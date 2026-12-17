@@ -12,6 +12,7 @@ import {
   type MetricDetail,
   type MetricHealthState,
   type MetricList,
+  type ProjectTokenScope,
 } from "@starfield/contracts";
 import { metricDetail, metricsList } from "./metrics";
 
@@ -29,6 +30,7 @@ export type AgentSample = {
   createdBy: string;
   createdDaysAgo: number;
   expiresInDays: number;
+  scopes: ProjectTokenScope[];
 };
 
 export const AGENT_SAMPLES: AgentSample[] = [
@@ -40,6 +42,7 @@ export const AGENT_SAMPLES: AgentSample[] = [
     createdBy: "Uma Torres",
     createdDaysAgo: 2,
     expiresInDays: 88,
+    scopes: ["metrics:read", "models:read", "runs:read"],
   },
   {
     key: "release",
@@ -49,6 +52,7 @@ export const AGENT_SAMPLES: AgentSample[] = [
     createdBy: "Uma Torres",
     createdDaysAgo: 9,
     expiresInDays: 81,
+    scopes: ["metrics:read", "runs:read"],
   },
   {
     key: "finance",
@@ -58,6 +62,7 @@ export const AGENT_SAMPLES: AgentSample[] = [
     createdBy: "Uma Torres",
     createdDaysAgo: 40,
     expiresInDays: 17,
+    scopes: ["metrics:read"],
   },
   {
     key: "support",
@@ -67,14 +72,17 @@ export const AGENT_SAMPLES: AgentSample[] = [
     createdBy: "Uma Torres",
     createdDaysAgo: 0,
     expiresInDays: 60,
+    scopes: ["metrics:read", "models:read"],
   },
 ];
 
 export type AgentQuestionSample = {
   agent: string;
   minutesAgo: number;
-  tool: "list_metrics" | "read_metric";
+  tool: string;
   metric: string | null;
+  /** What a model or run tool asked about. */
+  subject: string | null;
   env: "prod" | "staging";
   outcome: AgentOutcome;
   warned: boolean;
@@ -94,6 +102,7 @@ const read = (
   minutesAgo,
   tool: "read_metric",
   metric,
+  subject: null,
   env,
   outcome,
   warned: outcome !== "healthy" && outcome !== "no_metric",
@@ -105,6 +114,7 @@ const listed = (agent: string, minutesAgo: number): AgentQuestionSample => ({
   minutesAgo,
   tool: "list_metrics",
   metric: null,
+  subject: null,
   env: "prod",
   outcome: "listed",
   warned: true,
@@ -112,13 +122,36 @@ const listed = (agent: string, minutesAgo: number): AgentQuestionSample => ({
   detail: "8 metrics, 6 not healthy, 1 held back",
 });
 
+/** A model or run tool's call: what it asked about, and its answer in a few words. */
+const asked = (
+  agent: string,
+  minutesAgo: number,
+  tool: string,
+  subject: string | null,
+  detail: string,
+): AgentQuestionSample => ({
+  agent,
+  minutesAgo,
+  tool,
+  metric: null,
+  subject,
+  env: "prod",
+  outcome: "listed",
+  warned: true,
+  held: false,
+  detail,
+});
+
 /**
  * Newest first. The metrics are ones both the seeded project and the mock metric layer define;
  * neither has built Staging, so a metric there is Broken and the default rule holds it back.
  */
 export const AGENT_QUESTION_SAMPLES: AgentQuestionSample[] = [
+  asked("claude", 1, "lineage", "gross_sales", "4 upstream, 0 downstream, 1 not passing"),
   read("claude", 2, "gross_sales", "old_data"),
   listed("claude", 3),
+  asked("release", 60, "failing_tests", null, "1 failing, 1 warning"),
+  asked("release", 61, "run_status", null, "run #4812 failed, 1 failed"),
   read("release", 62, "average_order", "old_data"),
   read("release", 63, "new_customers", "broken", "staging"),
   read("claude", 210, "new_customers", "test_warning"),
@@ -157,6 +190,7 @@ function summaries(now: Date): AgentSummary[] {
         : null,
       questions: inWeek.length,
       warned: inWeek.filter((q) => q.warned).length,
+      scopes: a.scopes,
     };
   });
   return [...connected, ...samples].sort(
@@ -175,6 +209,7 @@ function question(q: AgentQuestionSample, i: number, now: Date): AgentQuestion {
     agentName: agent?.name ?? q.agent,
     tool: q.tool,
     metric: q.metric,
+    subject: q.subject,
     environment: ENV_NAMES[q.env],
     environmentSlug: q.env,
     outcome: q.outcome,
@@ -283,6 +318,7 @@ export function connectAgent(input: {
   prefix: string;
   client: AgentClient | null;
   days: number;
+  scopes: ProjectTokenScope[];
 }): string {
   const id = input.id;
   const now = new Date();
@@ -298,6 +334,7 @@ export function connectAgent(input: {
       lastQuestionAt: null,
       questions: 0,
       warned: 0,
+      scopes: input.scopes,
     },
     ...connected,
   ];

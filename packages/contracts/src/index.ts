@@ -1795,11 +1795,34 @@ export const ProjectSettingsTokensTab = z.object({
 export type ProjectSettingsTokensTab = z.infer<typeof ProjectSettingsTokensTab>;
 
 /**
- * Scopes a project API token can be created with: only those a route accepts. `metrics:read`
- * reads the project's metrics, their definitions and health, through the MCP server.
+ * Scopes a project API token can be created with, all read through the MCP server:
+ * - `metrics:read`: the project's metrics, their definitions and health. Every project token has it.
+ * - `models:read`: models, their columns and tests, and the lineage between them.
+ * - `runs:read`: recent runs, what failed in them, and the tests failing now.
+ * A token holds one or more, stored space-separated (`metrics:read models:read`).
  */
-export const PROJECT_TOKEN_SCOPES = ["metrics:read"] as const;
+export const PROJECT_TOKEN_SCOPES = ["metrics:read", "models:read", "runs:read"] as const;
 export type ProjectTokenScope = (typeof PROJECT_TOKEN_SCOPES)[number];
+/** The scope every project token carries: the MCP server is a metrics server first. */
+export const BASE_TOKEN_SCOPE: ProjectTokenScope = "metrics:read";
+/** What each scope lets an agent read, as the console names it. */
+export const TOKEN_SCOPE_LABELS: Record<ProjectTokenScope, string> = {
+  "metrics:read": "Metrics",
+  "models:read": "Models and lineage",
+  "runs:read": "Runs and tests",
+};
+/** The scopes a stored `scope` holds; unknown words are dropped. */
+export const tokenScopes = (stored: string): ProjectTokenScope[] =>
+  PROJECT_TOKEN_SCOPES.filter((s) => stored.split(/\s+/).includes(s));
+/**
+ * The scopes a request asks for, space-separated, in canonical order with the base scope added,
+ * or null when it names a scope that does not exist.
+ */
+export function parseTokenScopes(asked: string): ProjectTokenScope[] | null {
+  const words = asked.split(/\s+/).filter(Boolean);
+  if (words.some((w) => !(PROJECT_TOKEN_SCOPES as readonly string[]).includes(w))) return null;
+  return PROJECT_TOKEN_SCOPES.filter((s) => s === BASE_TOKEN_SCOPE || words.includes(s));
+}
 /** Lifetimes a token can be created with, in days. */
 export const TOKEN_EXPIRY_DAYS = [30, 90, 365] as const;
 /** Where the MCP server answers, on the console's own origin. */
@@ -2784,7 +2807,18 @@ export type UpgradeReport = z.infer<typeof UpgradeReport>;
 // ---------------------------------------------------------------------------
 
 /** What an agent was told: a metric's health, the list (listed), no such metric, or an error. */
-export const AgentOutcome = z.enum([...MetricHealthState.options, "listed", "no_metric", "error"]);
+/**
+ * What a tool call was told: a metric's health; `listed` for an answer about many things or about
+ * models and runs (its `detail` says what); `no_metric` or `not_found` when what it named does not
+ * exist; `error` when the call failed.
+ */
+export const AgentOutcome = z.enum([
+  ...MetricHealthState.options,
+  "listed",
+  "no_metric",
+  "not_found",
+  "error",
+]);
 export type AgentOutcome = z.infer<typeof AgentOutcome>;
 
 export const AgentQuestion = z.object({
@@ -2796,6 +2830,8 @@ export const AgentQuestion = z.object({
   agentName: z.string(),
   tool: z.string(),
   metric: z.string().nullable(),
+  /** What a model or run tool asked about: a model's name, a search, a run number. */
+  subject: z.string().nullable(),
   environment: z.string().nullable(),
   environmentSlug: z.string().nullable(),
   outcome: AgentOutcome,
@@ -2819,6 +2855,8 @@ export const AgentSummary = z.object({
   /** In the last 7 days. */
   questions: z.number().int(),
   warned: z.number().int(),
+  /** What its token lets it read. */
+  scopes: z.array(z.enum(PROJECT_TOKEN_SCOPES)),
 });
 export type AgentSummary = z.infer<typeof AgentSummary>;
 

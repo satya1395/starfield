@@ -1,4 +1,5 @@
 import {
+  BASE_TOKEN_SCOPE,
   type ProjectSettingsPage as Data,
   DBT_LINE_ORDER,
   PROJECT_TOKEN_SCOPES,
@@ -538,7 +539,8 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
   const [fresh, setFresh] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [scope, setScope] = useState<string>(PROJECT_TOKEN_SCOPES[0]);
+  // Every project token holds metrics:read; the others are added to it.
+  const [scopes, setScopes] = useState<Set<string>>(() => new Set([BASE_TOKEN_SCOPE]));
   const [expiryDays, setExpiryDays] = useState(90);
   return (
     <Card
@@ -583,7 +585,9 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
             </span>
             <span className="flex flex-col">
               <span className="font-mono text-xs">{t.scope}</span>
-              {(PROJECT_TOKEN_SCOPES as readonly string[]).includes(t.scope) ? null : (
+              {t.scope
+                .split(" ")
+                .every((w) => (PROJECT_TOKEN_SCOPES as readonly string[]).includes(w)) ? null : (
                 <span className="text-xs text-fg-subtle">not accepted by any route</span>
               )}
             </span>
@@ -606,10 +610,11 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
         ))}
       </ul>
       <p className="border-t border-border-subtle px-4 py-3 text-xs text-fg-muted">
-        A <span className="font-mono">metrics:read</span> token lets an agent read this project's
-        metrics, their definitions and whether each can be trusted right now, through the MCP server
-        at <span className="font-mono">{mcpUrl()}</span>. Every question it asks is in the audit
-        log.
+        A token lets an agent read this project's metrics, their definitions and whether each can be
+        trusted right now (<span className="font-mono">metrics:read</span>), and if you add them,
+        its models and lineage (<span className="font-mono">models:read</span>) and its runs and
+        failing tests (<span className="font-mono">runs:read</span>), through the MCP server at{" "}
+        <span className="font-mono">{mcpUrl()}</span>. Every question it asks is in the audit log.
       </p>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent
@@ -627,7 +632,7 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
                     {
                       action: "create_token",
                       tokenName: name,
-                      tokenScope: scope,
+                      tokenScope: PROJECT_TOKEN_SCOPES.filter((x) => scopes.has(x)).join(" "),
                       tokenExpiryDays: expiryDays,
                     },
                     {
@@ -656,11 +661,22 @@ function TokensTab({ workspace, project, act }: { workspace: string; project: st
                 />
               )}
             </Field>
-            <Field label="Scope">
+            <Field label="Scopes" hint="metrics:read is always included.">
               {() => (
                 <div className="flex flex-wrap gap-1.5">
                   {PROJECT_TOKEN_SCOPES.map((s) => (
-                    <Chip key={s} mono selected={scope === s} onClick={() => setScope(s)}>
+                    <Chip
+                      key={s}
+                      mono
+                      selected={scopes.has(s)}
+                      onClick={() => {
+                        if (s === BASE_TOKEN_SCOPE) return;
+                        const next = new Set(scopes);
+                        if (next.has(s)) next.delete(s);
+                        else next.add(s);
+                        setScopes(next);
+                      }}
+                    >
                       {s}
                     </Chip>
                   ))}

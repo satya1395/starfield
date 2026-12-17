@@ -1,3 +1,4 @@
+import { type ProjectTokenScope, TOKEN_SCOPE_LABELS } from "@starfield/contracts";
 import {
   Button,
   DrawerContent,
@@ -27,6 +28,14 @@ function Stat({ value, label }: { value: number; label: string }) {
       <span className="text-xs text-fg-muted">{label}</span>
     </div>
   );
+}
+
+/** "metrics, models and lineage, and runs and tests": what a token's scopes let it read. */
+export function readsList(scopes: ProjectTokenScope[]) {
+  const words = scopes.map((x) => TOKEN_SCOPE_LABELS[x].toLowerCase());
+  return words.length < 2
+    ? (words[0] ?? "")
+    : `${words.slice(0, -1).join(", ")}${words.length > 2 ? "," : ""} and ${words.at(-1)}`;
 }
 
 /** One agent: who connected it, the metrics it reads with their health now, its latest questions. */
@@ -111,9 +120,10 @@ export function AgentPanel({
             {shortDate(a.createdAt)}
           </span>
           <span className="text-xs text-fg-subtle">
-            Token <span className="font-mono">{a.prefix}</span> · metrics:read
+            Token <span className="font-mono">{a.prefix}</span>
             {a.expiresAt ? ` · expires ${shortDate(a.expiresAt)}` : ""}
           </span>
+          <span className="text-xs text-fg-subtle">Reads {readsList(a.scopes)}</span>
         </div>
         <div className="flex flex-wrap gap-2">
           <Stat value={a.questions} label="questions, 7 days" />
