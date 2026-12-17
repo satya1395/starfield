@@ -216,8 +216,9 @@ Code:
 claude mcp add --transport http starfield https://<your-console>/api/mcp --header "Authorization: Bearer <token>"
 ```
 
-Querying a metric's value follows (milestone 8 on the [roadmap](ROADMAP.md)). starfield does not
-call an LLM for it.
+The SQL for a metric follows (milestone 8 on the [roadmap](ROADMAP.md)): the assistant asks for a
+metric, starfield returns the SQL and whether the data behind it can be trusted, and the assistant
+runs it with its own warehouse access. starfield does not call an LLM for it.
 The engineers' Ask in milestone 9 uses the LLM provider and key your company chooses.
 
 starfield already holds the context an assistant needs to be right rather than plausible: each

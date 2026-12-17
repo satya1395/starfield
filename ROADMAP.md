@@ -124,8 +124,10 @@ Throughout:
   changed through pull requests like any model.
 - Every answer carries its health and the build it comes from. starfield never presents data as
   current when it is not.
-- The warehouse runs every query, under a read-only role with a row limit and a timeout. starfield
-  keeps the questions, the SQL and the results' metadata, not copies of tables.
+- The warehouse runs every query. For an agent, starfield compiles the metric to SQL and the agent
+  runs it with its own user's warehouse access; only Ask (milestone 9) runs queries itself, under a
+  read-only login with a row limit and a timeout. starfield keeps the questions and the SQL, not
+  copies of tables ([design](docs/design/query-metric.md)).
 - A person merges. An agent may open a pull request, but never merges one or writes to a
   production schema.
 - starfield does not call an LLM for an agent: the agent brings its own model. Only the console's
@@ -165,29 +167,27 @@ Throughout:
 - **An MCP server** at `/api/mcp` that authenticates with those tokens. Its tools:
   - `list_metrics`, `read_metric`: each metric's definition, its health, the build it is true up
     to and, when it is not healthy, why;
-  - `query_metric`, once querying a metric (below) ships;
+  - `metric_sql`, once compiling a metric (below) ships;
   - `search_models`, `read_model`, `lineage`;
   - `run_status`, `failing_tests`;
-  - `run_query`: read-only SQL, at most 1,000 rows, off unless a project allows it;
   - `open_pull_request`: proposes a change; a person merges.
-- **Query a metric**, through the API and `query_metric`: starfield compiles the definition to SQL,
-  runs it in the warehouse with the read-only role, and returns the value with its health, the
-  build it is true up to, and, when it is not healthy, why. It comes after the tools above: an
-  agent can already write SQL, and what it lacks first is which numbers are safe to use and what
-  they mean.
+- **Compile a metric**, through the API and `metric_sql`: an agent names the metric, the dimensions,
+  the dates and any filter, and starfield returns the SQL dbt's own engine (MetricFlow) writes for
+  it, with the metric's health, the build it is true up to and, when it is not healthy, why. The
+  agent runs the SQL in the warehouse. starfield does not run it, so it stores no login for agents.
 - **A rule for unhealthy metrics**, set per project for each state on the Agents page. By default *Test warning*,
   *Failed test* and *Old data* are sent with a warning, and *Broken* is held back. A warning tells
   the agent what to tell its user ("do not present this as today's figure", or "this includes 214
   rows that failed a test") and where to look. A held-back metric is still listed, with its state and reason
-  but no definition or figure, so the agent can say why it cannot answer.
+  but no definition or SQL, so the agent can say why it cannot answer.
 - **An Agents page**: connect an agent with the copy-paste setup for Claude Code, Claude, ChatGPT,
   Cursor or any MCP client, see that it connected, and see each agent's owner, scope, questions and
   last use. The Metrics page shows how often agents asked for each metric.
 - **Every question is logged** in the audit log: which agent, which metric or query, and what
   health it was sent with.
-- Every agent reads through one warehouse role per environment, so every agent sees the same data.
-  Reading as each person's own warehouse login comes later, before agents reach people who should
-  see less than that role does.
+- Each agent reads the warehouse with the access its user gave it, so the warehouse's grants decide
+  what it may see.
+  An agent with no warehouse access still gets a metric's meaning, health and SQL, but no number.
 
 ### 9. Ask, for engineers
 
@@ -205,7 +205,8 @@ Throughout:
 - **Investigate from a metric**: a metric that is *Failed test*, *Old data* or *Broken* has an
   Investigate button that opens Ask with the metric, its failed run and its lineage already in
   view.
-- **Read-only, with limits**, through the same role, row limit and timeout as agents.
+- **Read-only, with limits**: Ask runs its queries through a read-only login for the environment,
+  with a row limit and a timeout. It is the one place starfield queries a warehouse for a person.
 - **An accuracy suite**: questions with known answers against the example project, run on every
   change to the assistant.
 - It is a research tool, not a reporting tool: it does not save charts or build dashboards. What
