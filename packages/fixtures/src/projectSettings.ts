@@ -11,7 +11,7 @@ import type {
   RepositoryPage,
   RepositorySettings,
 } from "@starfield/contracts";
-import { connectAgent, revokeAgent } from "./agents";
+import { connectAgent, revokeAgent, setAgentRule } from "./agents";
 import { connections, members } from "./workspaceFixtures";
 
 // --- Environments -------------------------------------------------------------
@@ -385,6 +385,9 @@ export function projectSettingsAction(body: ProjectSettingsAction): {
     case "revoke_token":
       tokens = tokens.filter((t) => t.id !== body.tokenId);
       if (body.tokenId) revokeAgent(body.tokenId);
+      break;
+    case "set_agent_rule":
+      if (body.agentRule) setAgentRule(body.agentRule);
       break;
     case "pause":
       schedulerPaused = true;

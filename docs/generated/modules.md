@@ -30,7 +30,7 @@ flowchart LR
 
 ## apps/web
 
-118 source files in 26 folders. An arrow means "imports from"; the label is how many import statements.
+119 source files in 26 folders. An arrow means "imports from"; the label is how many import statements.
 
 ```mermaid
 flowchart LR
@@ -64,8 +64,8 @@ flowchart LR
   apps_web__root_ -->|2| apps_web_mocks
   apps_web__root_ -->|1| apps_web_routes
   apps_web_features_agents -->|1| apps_web_features_shell
-  apps_web_features_agents -->|3| apps_web_lib
-  apps_web_features_agents -->|3| apps_web_lib_api
+  apps_web_features_agents -->|4| apps_web_lib
+  apps_web_features_agents -->|4| apps_web_lib_api
   apps_web_features_alerts -->|1| apps_web_features_jobs
   apps_web_features_alerts -->|1| apps_web_features_shell
   apps_web_features_alerts -->|1| apps_web_lib
@@ -87,6 +87,7 @@ flowchart LR
   apps_web_features_lineage -->|1| apps_web_features_shell
   apps_web_features_lineage -->|2| apps_web_lib
   apps_web_features_lineage -->|1| apps_web_lib_api
+  apps_web_features_metrics -->|2| apps_web_features_agents
   apps_web_features_metrics -->|2| apps_web_features_lineage
   apps_web_features_metrics -->|2| apps_web_features_shell
   apps_web_features_metrics -->|4| apps_web_lib
@@ -191,12 +192,12 @@ Most depended-on files (change these carefully):
 
 | File | Imported by |
 |---|---|
-| [src/lib/api/queries.ts](../../apps/web/src/lib/api/queries.ts) | 71 files |
+| [src/lib/api/queries.ts](../../apps/web/src/lib/api/queries.ts) | 72 files |
 | [src/lib/search.ts](../../apps/web/src/lib/search.ts) | 22 files |
 | [src/features/shell/useProjectNav.ts](../../apps/web/src/features/shell/useProjectNav.ts) | 19 files |
 | [src/lib/role.ts](../../apps/web/src/lib/role.ts) | 13 files |
+| [src/lib/status.ts](../../apps/web/src/lib/status.ts) | 12 files |
 | [src/lib/analytics.ts](../../apps/web/src/lib/analytics.ts) | 11 files |
-| [src/lib/status.ts](../../apps/web/src/lib/status.ts) | 11 files |
 | [src/features/lineage/nav.ts](../../apps/web/src/features/lineage/nav.ts) | 8 files |
 | [src/lib/api/client.ts](../../apps/web/src/lib/api/client.ts) | 7 files |
 | [src/lib/stores/ui.ts](../../apps/web/src/lib/stores/ui.ts) | 7 files |
@@ -238,7 +239,7 @@ flowchart LR
   apps_api_routes -->|23| apps_api__root_
   apps_api_routes -->|1| apps_api_alerts
   apps_api_routes -->|1| apps_api_auth
-  apps_api_routes -->|92| apps_api_lib
+  apps_api_routes -->|95| apps_api_lib
   apps_api_routes -->|5| apps_api_scheduler
   apps_api_scheduler -->|2| apps_api__root_
   apps_api_scheduler -->|4| apps_api_lib

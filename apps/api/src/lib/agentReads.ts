@@ -3,9 +3,13 @@ import {
   type AgentDetail,
   AgentOutcome,
   type AgentQuestion,
+  type AgentRule,
   type AgentSummary,
   type AgentsPage,
-  type MetricHealthState,
+  agentRuleOf,
+  type MetricAgents,
+  type MetricDetail,
+  MetricHealthState,
   type PROJECT_TOKEN_SCOPES,
 } from "@starfield/contracts";
 import { and, count, desc, eq, gte, inArray, isNotNull, max, notInArray, sql } from "drizzle-orm";
@@ -33,8 +37,23 @@ const toQuestion = (r: typeof q.$inferSelect): AgentQuestion => ({
   environmentSlug: r.environmentSlug,
   outcome: AgentOutcome.catch("error").parse(r.outcome),
   warned: r.warned,
+  held: r.held,
   detail: r.detail,
 });
+
+/** The project's rule for metrics that are not healthy, with the defaults filled in. */
+export async function readAgentRule(scope: Scope): Promise<AgentRule> {
+  const [row] = await getDb()
+    .select({ rule: schema.projects.agentRule })
+    .from(schema.projects)
+    .where(
+      and(
+        eq(schema.projects.workspaceId, scope.workspaceId),
+        eq(schema.projects.id, scope.projectId),
+      ),
+    );
+  return agentRuleOf(row?.rule);
+}
 
 /** The project's agent tokens (scope metrics:read), with their last 7 days in two counts. */
 async function agentRows(scope: Scope, tokenId?: string): Promise<AgentSummary[]> {
@@ -114,7 +133,7 @@ async function agentRows(scope: Scope, tokenId?: string): Promise<AgentSummary[]
 }
 
 export async function readAgentsPage(scope: Scope): Promise<AgentsPage> {
-  const [agents, recent] = await Promise.all([
+  const [agents, recent, rule] = await Promise.all([
     agentRows(scope),
     getDb()
       .select()
@@ -122,8 +141,102 @@ export async function readAgentsPage(scope: Scope): Promise<AgentsPage> {
       .where(and(eq(q.workspaceId, scope.workspaceId), eq(q.projectId, scope.projectId)))
       .orderBy(desc(q.createdAt))
       .limit(RECENT),
+    readAgentRule(scope),
   ]);
-  return { agents, recent: recent.map(toQuestion) };
+  return { agents, recent: recent.map(toQuestion), rule };
+}
+
+/** Reads of a metric that got an answer: not a missing metric, not a failed call. */
+const answeredRead = (scope: Scope, envSlug: string, since: Date) =>
+  and(
+    eq(q.workspaceId, scope.workspaceId),
+    eq(q.projectId, scope.projectId),
+    eq(q.environmentSlug, envSlug),
+    isNotNull(q.metric),
+    notInArray(q.outcome, ["no_metric", "error"]),
+    gte(q.createdAt, since),
+  );
+
+/**
+ * One agent: its token, or its name once the token is gone (a revoke sets the token to null). Two
+ * tokens may share a name, so a name alone does not tell agents apart.
+ */
+const agentKey = sql<string>`coalesce(${q.tokenId}::text, 'name:' || ${q.agentName})`;
+
+/** For the Metrics page: per metric, agents' questions about it in this environment, 7 days. */
+export async function readMetricAgents(
+  scope: Scope,
+  envSlug: string,
+): Promise<Record<string, MetricAgents>> {
+  const rows = await getDb()
+    .select({
+      metric: q.metric,
+      questions: count(),
+      agents: sql<number>`count(distinct ${agentKey})`.mapWith(Number),
+    })
+    .from(q)
+    .where(answeredRead(scope, envSlug, new Date(Date.now() - WEEK_MS)))
+    .groupBy(q.metric);
+  return Object.fromEntries(
+    rows.flatMap((r) =>
+      r.metric ? [[r.metric, { questions: r.questions, agents: r.agents }]] : [],
+    ),
+  );
+}
+
+/**
+ * For a metric's panel: which agents asked about it here in 7 days, and what the latest got. Both
+ * reads are grouped in SQL, so a busy metric costs one row per agent, not one per question.
+ */
+export async function readMetricAgentDetail(
+  scope: Scope,
+  envSlug: string,
+  metric: string,
+  heldBack: boolean,
+): Promise<NonNullable<MetricDetail["agents"]>> {
+  const db = getDb();
+  const where = and(
+    answeredRead(scope, envSlug, new Date(Date.now() - WEEK_MS)),
+    eq(q.metric, metric),
+  );
+  const [counts, latest] = await Promise.all([
+    db
+      .select({ key: agentKey, asked: count(), lastAt: max(q.createdAt) })
+      .from(q)
+      .where(where)
+      .groupBy(agentKey),
+    db
+      .selectDistinctOn([agentKey], {
+        key: agentKey,
+        tokenId: q.tokenId,
+        name: q.agentName,
+        outcome: q.outcome,
+        held: q.held,
+      })
+      .from(q)
+      .where(where)
+      .orderBy(agentKey, desc(q.createdAt)),
+  ]);
+  const last = new Map(latest.map((r) => [r.key, r]));
+  const byAgent = counts.flatMap((c) => {
+    const r = last.get(c.key);
+    if (!r || !c.lastAt) return [];
+    return [
+      {
+        agentId: r.tokenId,
+        name: r.name,
+        asked: c.asked,
+        lastAt: c.lastAt.toISOString(),
+        state: MetricHealthState.catch("broken").parse(r.outcome),
+        held: r.held,
+      },
+    ];
+  });
+  return {
+    questions: counts.reduce((n, c) => n + c.asked, 0),
+    heldBack,
+    byAgent: byAgent.sort((a, b) => b.asked - a.asked || b.lastAt.localeCompare(a.lastAt)),
+  };
 }
 
 /** One agent: the metrics it reads, with their health now in the environment it asked about. */

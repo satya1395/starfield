@@ -976,6 +976,72 @@ export const MetricHealth = z.object({
 });
 export type MetricHealth = z.infer<typeof MetricHealth>;
 
+/**
+ * What agents get for a metric that is not healthy, set per project for each state (the Agents
+ * page). `warn`: the metric with its health and a sentence on how to present it. `hold`: only its
+ * name, state and reason, with nothing to quote.
+ */
+export const AgentRuleChoice = z.enum(["warn", "hold"]);
+export type AgentRuleChoice = z.infer<typeof AgentRuleChoice>;
+export const AGENT_RULE_STATES = ["test_warning", "failed_test", "old_data", "broken"] as const;
+/** How the audit log and the console name each state the rule covers. */
+export const AGENT_RULE_LABELS: Record<(typeof AGENT_RULE_STATES)[number], string> = {
+  test_warning: "Test warning",
+  failed_test: "Failed test",
+  old_data: "Old data",
+  broken: "Broken",
+};
+export const AgentRule = z.object({
+  test_warning: AgentRuleChoice,
+  failed_test: AgentRuleChoice,
+  old_data: AgentRuleChoice,
+  broken: AgentRuleChoice,
+});
+export type AgentRule = z.infer<typeof AgentRule>;
+export const DEFAULT_AGENT_RULE: AgentRule = {
+  test_warning: "warn",
+  failed_test: "warn",
+  old_data: "warn",
+  broken: "hold",
+};
+/** A project's stored rule (null or partial) with the defaults filled in. */
+export const agentRuleOf = (stored: unknown): AgentRule =>
+  AgentRule.catch(DEFAULT_AGENT_RULE).parse({
+    ...DEFAULT_AGENT_RULE,
+    ...(stored && typeof stored === "object" ? stored : {}),
+  });
+export const isHeldBack = (rule: AgentRule, state: MetricHealthState) =>
+  state !== "healthy" && rule[state] === "hold";
+
+/** The sentence an agent gets with a metric, telling it how to present the metric to its user. */
+export function agentGuidance(h: Pick<MetricHealth, "state" | "reason" | "trueUpTo">): string {
+  switch (h.state) {
+    case "healthy":
+      return "Current and tested: present it normally.";
+    case "test_warning":
+      return `Current, but a test warned: ${h.reason ?? ""} Mention it if it matters.`;
+    case "failed_test":
+      return `Current, but it includes rows that failed a test: ${h.reason ?? ""} Say so when you give it.`;
+    case "old_data":
+      return `Do not present this as current. It is only true up to run #${h.trueUpTo?.number ?? "?"}${
+        h.trueUpTo ? ` (${h.trueUpTo.at})` : ""
+      } because ${h.reason ?? "a later build failed."}`;
+    case "broken":
+      return `Do not use this metric: ${h.reason ?? "it has no trustworthy build."}`;
+  }
+}
+
+/** What an agent is told instead, when the project's rule holds a metric back. */
+export const heldBackGuidance = (metric: string, reason: string | null) =>
+  `starfield is holding ${metric} back: ${reason ?? "it is not healthy."} Do not give a figure for it. Tell your user why, and send them to its page.`;
+
+/** Agents' questions about one metric in one environment over the last 7 days. */
+export const MetricAgents = z.object({
+  questions: z.number().int(),
+  agents: z.number().int(),
+});
+export type MetricAgents = z.infer<typeof MetricAgents>;
+
 /** A metric's health as it stood when one run in the environment finished. */
 export const MetricHistoryPoint = z.object({
   run: z.number().int(),
@@ -1004,6 +1070,10 @@ export const MetricList = z.object({
   counts: z.record(MetricHealthState, z.number().int()),
   /** Worst first, then by name. */
   metrics: z.array(MetricSummary),
+  /** The Metrics page only (not the MCP server): agents' questions per metric, 7 days. */
+  agents: z.record(z.string(), MetricAgents).optional(),
+  /** The Metrics page only: the project's rule, so the page can mark metrics held back. */
+  agentRule: AgentRule.optional(),
 });
 export type MetricList = z.infer<typeof MetricList>;
 
@@ -1035,6 +1105,25 @@ export const MetricDetail = MetricSummary.extend({
   environment: z.object({ slug: z.string(), name: z.string() }),
   /** Sources first, the models it is built on last. */
   lineage: z.array(MetricLineageStep),
+  /** The metric's panel only: which agents asked about it here in 7 days, and what they got. */
+  agents: z
+    .object({
+      questions: z.number().int(),
+      /** Held back from agents now, by the project's rule. */
+      heldBack: z.boolean(),
+      byAgent: z.array(
+        z.object({
+          agentId: z.string().nullable(),
+          name: z.string(),
+          asked: z.number().int(),
+          lastAt: z.string(),
+          /** What the latest question was told. */
+          state: MetricHealthState,
+          held: z.boolean(),
+        }),
+      ),
+    })
+    .optional(),
 });
 export type MetricDetail = z.infer<typeof MetricDetail>;
 
@@ -1730,6 +1819,7 @@ export const ProjectSettingsAction = z.object({
     "set_notification",
     "create_token",
     "revoke_token",
+    "set_agent_rule",
     "pause",
     "resume",
     "delete",
@@ -1746,6 +1836,8 @@ export const ProjectSettingsAction = z.object({
   tokenExpiryDays: z.number().int().optional(),
   /** create_token from the Agents page: where the agent runs. */
   tokenClient: AgentClient.optional(),
+  /** set_agent_rule: what agents get for each state that is not healthy. */
+  agentRule: AgentRule.optional(),
 });
 export type ProjectSettingsAction = z.infer<typeof ProjectSettingsAction>;
 
@@ -2709,6 +2801,8 @@ export const AgentQuestion = z.object({
   outcome: AgentOutcome,
   /** The answer carried at least one metric that is not healthy. */
   warned: z.boolean(),
+  /** The metric it asked about was held back by the project's rule. */
+  held: z.boolean(),
   detail: z.string().nullable(),
 });
 export type AgentQuestion = z.infer<typeof AgentQuestion>;
@@ -2732,6 +2826,8 @@ export const AgentsPage = z.object({
   agents: z.array(AgentSummary),
   /** The project's latest questions, newest first. */
   recent: z.array(AgentQuestion),
+  /** What agents get for each state that is not healthy. */
+  rule: AgentRule,
 });
 export type AgentsPage = z.infer<typeof AgentsPage>;
 

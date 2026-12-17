@@ -7,25 +7,28 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AgentsPage } from "./AgentsPage";
 
-function renderAgents(start: { agent?: string; connect?: boolean } = {}) {
+function renderAgents(start: { agent?: string; connect?: boolean; rule?: boolean } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRootRoute();
   function Screen() {
     const [agent, setAgent] = useState<string | null>(start.agent ?? null);
     const [connect, setConnect] = useState(start.connect ?? false);
+    const [rule, setRule] = useState(start.rule ?? false);
     return (
       <AgentsPage
         workspace="acme-data"
         project="acme-analytics"
         agent={agent}
         connect={connect}
+        rule={rule}
         onSearch={(p) => {
+          if ("rule" in p) setRule(p.rule ?? false);
           if ("agent" in p) setAgent(p.agent ?? null);
           if ("connect" in p) setConnect(p.connect ?? false);
         }}
@@ -104,5 +107,38 @@ describe("AgentsPage", () => {
     expect(
       await screen.findByText("This agent can no longer be found", undefined, { timeout: 5000 }),
     ).toBeInTheDocument();
+  });
+
+  it("shows what agents get for each state, and changes it", async () => {
+    const u = user();
+    renderAgents();
+    const card = await screen.findByRole("region", { name: "When a metric is not healthy" });
+    const cell = (state: string) => within(card).getByText(state).closest("li") as HTMLElement;
+    expect(within(cell("Broken")).getByText("Held back")).toBeInTheDocument();
+    expect(within(cell("Old data")).getByText("Sent with a warning")).toBeInTheDocument();
+    // A question about a held-back metric says so.
+    expect(screen.getAllByText("Held back").length).toBeGreaterThan(1);
+
+    await u.click(within(card).getByRole("button", { name: /Change/ }));
+    const drawer = await screen.findByRole("dialog", { name: "When a metric is not healthy" });
+    const save = within(drawer).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    const oldData = within(drawer).getByRole("radiogroup", {
+      name: "What agents get for Old data",
+    });
+    await u.click(within(oldData).getByRole("radio", { name: "Hold back" }));
+    expect(within(drawer).getByText(/^“starfield is holding gross_sales back/)).toBeInTheDocument();
+    await u.click(save);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "When a metric is not healthy" })).toBeNull(),
+    );
+    const after = await screen.findByRole("region", { name: "When a metric is not healthy" });
+    await waitFor(() =>
+      expect(
+        within(within(after).getByText("Old data").closest("li") as HTMLElement).getByText(
+          "Held back",
+        ),
+      ).toBeInTheDocument(),
+    );
   });
 });

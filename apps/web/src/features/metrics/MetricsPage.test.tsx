@@ -1,3 +1,4 @@
+import * as fx from "@starfield/fixtures";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -9,7 +10,7 @@ import {
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { type MetricsFilter, MetricsPage } from "./MetricsPage";
 
 function renderMetrics(start: { status?: MetricsFilter; metric?: string; env?: string } = {}) {
@@ -50,6 +51,7 @@ function renderMetrics(start: { status?: MetricsFilter; metric?: string; env?: s
 }
 
 describe("MetricsPage", () => {
+  beforeEach(() => fx.resetAgents());
   it("lists every metric, worst first, with what is wrong now", async () => {
     renderMetrics();
     expect(await screen.findByRole("heading", { name: "Metrics" })).toBeInTheDocument();
@@ -112,5 +114,24 @@ describe("MetricsPage", () => {
     expect(within(panel).getByText("no freshness check yet")).toBeInTheDocument();
     expect(within(panel).getAllByText("not built in this environment yet")).toHaveLength(3);
     expect(within(panel).queryByText(/tests pass/)).not.toBeInTheDocument();
+  });
+
+  it("shows how often agents asked for each metric, and which are held back", async () => {
+    const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
+    renderMetrics();
+    await screen.findByRole("heading", { name: "Metrics" });
+    const row = (name: string) =>
+      screen.getAllByRole("row").find((r) => r.textContent?.includes(name)) as HTMLElement;
+    // new_customers is Broken here, and the default rule holds Broken back.
+    expect(within(row("new_customers")).getByText("Held back")).toBeInTheDocument();
+    expect(within(row("gross_sales")).getByText("2 agents")).toBeInTheDocument();
+    expect(within(row("returned_sales")).getByText("—")).toBeInTheDocument();
+
+    await user.click(screen.getByText("gross_sales"));
+    const panel = await screen.findByRole("dialog", { name: "Gross sales" });
+    expect(
+      await within(panel).findByText(/^Asked \d+ times in the last 7 days\.$/),
+    ).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Claude Code" })).toBeInTheDocument();
   });
 });

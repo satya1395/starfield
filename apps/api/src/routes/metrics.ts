@@ -1,4 +1,5 @@
-import { MetricDetail, MetricList } from "@starfield/contracts";
+import { isHeldBack, MetricDetail, MetricList } from "@starfield/contracts";
+import { readAgentRule, readMetricAgentDetail, readMetricAgents } from "../lib/agentReads";
 import { type AppContext, requireProject, requireUser, requireWorkspace } from "../lib/context";
 import { notFound } from "../lib/http";
 import { readMetricDetail, readMetricList } from "../lib/metricReads";
@@ -23,7 +24,14 @@ export const metricRoutes = newRouter<Vars>()
     async (c) => {
       const p = c.get("project");
       const scope = { workspaceId: p.workspaceId, projectId: p.id };
-      return c.json(await readMetricList(scope, c.req.query("env") ?? "prod"));
+      const envSlug = c.req.query("env") ?? "prod";
+      const list = await readMetricList(scope, envSlug);
+      // The page also shows how often agents asked for each metric, and which are held back.
+      const [agents, agentRule] = await Promise.all([
+        readMetricAgents(scope, list.environment.slug),
+        readAgentRule(scope),
+      ]);
+      return c.json({ ...list, agents, agentRule });
     },
   )
   .openapi(
@@ -42,6 +50,13 @@ export const metricRoutes = newRouter<Vars>()
         c.req.param("metric") ?? "",
       );
       if (!detail) throw notFound("Metric not found");
-      return c.json(detail);
+      const rule = await readAgentRule(scope);
+      const agents = await readMetricAgentDetail(
+        scope,
+        detail.environment.slug,
+        detail.name,
+        isHeldBack(rule, detail.health.state),
+      );
+      return c.json({ ...detail, agents });
     },
   );

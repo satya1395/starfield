@@ -834,6 +834,7 @@ async function main() {
         environmentName: agentEnvNames[q.env],
         outcome: q.outcome,
         warned: q.warned,
+        held: q.held,
         detail: q.detail,
         createdAt: at,
       };

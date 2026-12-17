@@ -1,8 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type MetricDetail, type MetricList, RUNNER_PROTOCOL_CURRENT } from "@starfield/contracts";
-import { and, eq } from "drizzle-orm";
+import {
+  DEFAULT_AGENT_RULE,
+  type MetricDetail,
+  type MetricList,
+  RUNNER_PROTOCOL_CURRENT,
+} from "@starfield/contracts";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
@@ -893,6 +898,110 @@ describe("API tokens and the MCP server", () => {
     expect(audit.status).toBe(200);
     const tags = ((await audit.json()) as { events: { tag: string }[] }).events.map((e) => e.tag);
     expect(tags).toEqual(expect.arrayContaining(["TOKEN", "AGENT"]));
+  });
+
+  it("holds back what the project's rule says, and records it", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    type Page = { rule: Record<string, string>; recent: { held: boolean; outcome: string }[] };
+    const agentsPage = async () => (await (await call(`${base}/agents`)).json()) as Page;
+    expect((await agentsPage()).rule).toEqual({
+      test_warning: "warn",
+      failed_test: "warn",
+      old_data: "warn",
+      broken: "hold",
+    });
+
+    // Staging has never built: every metric there is Broken, so by default it is held back.
+    const held = (await tool("read_metric", { name: "new_customers", environment: "staging" }))
+      ?.structuredContent as Record<string, unknown> & {
+      health: { state: string; guidance: string };
+    };
+    expect(held).toEqual(
+      expect.objectContaining({ name: "new_customers", heldBack: true, url: expect.any(String) }),
+    );
+    expect(held.health.state).toBe("broken");
+    expect(held.health.guidance).toMatch(/^starfield is holding new_customers back: /);
+    expect(held).not.toHaveProperty("definition");
+    expect(held).not.toHaveProperty("lineage");
+    const list = (await tool("list_metrics", { environment: "staging" }))?.structuredContent as {
+      metrics: Record<string, unknown>[];
+    };
+    expect(list.metrics.every((m) => m.heldBack === true && !("builtOn" in m))).toBe(true);
+    expect((await agentsPage()).recent[0]).toEqual(
+      expect.objectContaining({ held: false, outcome: "listed" }),
+    );
+    expect((await agentsPage()).recent[1]).toEqual(
+      expect.objectContaining({ held: true, outcome: "broken" }),
+    );
+
+    // An admin holds Old data back too: the change is audited and applies to the next question.
+    const set = (rule: Record<string, string>) =>
+      settings({ action: "set_agent_rule", agentRule: rule });
+    expect(
+      (await set({ test_warning: "warn", failed_test: "warn", old_data: "hold", broken: "hold" }))
+        .status,
+    ).toBe(200);
+    const [changed] = await getSystemDb()
+      .select({ text: schema.auditEvents.text, tag: schema.auditEvents.tag })
+      .from(schema.auditEvents)
+      .where(eq(schema.auditEvents.workspaceId, ids.workspace))
+      .orderBy(desc(schema.auditEvents.createdAt))
+      .limit(1);
+    expect(changed).toEqual({ tag: "AGENT", text: "Changed what agents get: Old data held back" });
+    const old = (await tool("read_metric", { name: "new_customers" }))?.structuredContent as {
+      heldBack?: boolean;
+      health: { state: string };
+    };
+    expect(old).toEqual(expect.objectContaining({ heldBack: true }));
+    expect(old.health.state).toBe("old_data");
+
+    // The Metrics page counts agents' questions per metric and marks what is held back.
+    const page = (await (await call(`${base}/metrics?env=prod`)).json()) as MetricList;
+    expect(page.agentRule?.old_data).toBe("hold");
+    expect(page.agents?.new_customers?.agents).toBe(1);
+    expect(page.agents?.nope).toBeUndefined();
+    const panel = (await (
+      await call(`${base}/metrics/new_customers?env=prod`)
+    ).json()) as MetricDetail;
+    expect(panel.agents).toEqual(
+      expect.objectContaining({
+        heldBack: true,
+        byAgent: [
+          expect.objectContaining({ name: "Release checker", state: "old_data", held: true }),
+        ],
+      }),
+    );
+
+    // A second agent with the same name is still a second agent, on the page and in the panel.
+    const twin = await settings({
+      action: "create_token",
+      tokenName: "Release checker",
+      tokenScope: "metrics:read",
+      tokenExpiryDays: 30,
+    });
+    const twinToken = ((await twin.json()) as { token: string }).token;
+    const twinCall = { name: "read_metric", arguments: { name: "new_customers" } };
+    for (const id of [1, 2])
+      expect(
+        (await mcp({ jsonrpc: "2.0", id, method: "tools/call", params: twinCall }, {}, twinToken))
+          .status,
+      ).toBe(200);
+    const again = (await (await call(`${base}/metrics?env=prod`)).json()) as MetricList;
+    expect(again.agents?.new_customers).toEqual({
+      questions: (page.agents?.new_customers?.questions ?? 0) + 2,
+      agents: 2,
+    });
+    const both = (await (
+      await call(`${base}/metrics/new_customers?env=prod`)
+    ).json()) as MetricDetail;
+    expect(both.agents?.byAgent.map((a) => [a.name, a.asked])).toEqual([
+      ["Release checker", 2],
+      ["Release checker", panel.agents?.byAgent[0]?.asked],
+    ]);
+    expect(both.agents?.questions).toBe((panel.agents?.questions ?? 0) + 2);
+
+    expect((await set({ ...DEFAULT_AGENT_RULE, broken: "nope" })).status).toBe(400);
+    expect((await set(DEFAULT_AGENT_RULE)).status).toBe(200);
   });
 
   it("refuses requests without a working token of the right scope", async (ctx) => {

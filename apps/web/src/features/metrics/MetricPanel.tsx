@@ -8,8 +8,15 @@ import {
   type Status,
   StatusBadge,
   StatusDot,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@starfield/ui";
 import { useQuery } from "@tanstack/react-query";
+import { HeldBack } from "@/features/agents/AgentRule";
 import { useOpenModel } from "@/features/lineage/nav";
 import { useProjectNav } from "@/features/shell/useProjectNav";
 import { metricDetailQuery } from "@/lib/api/queries";
@@ -84,6 +91,82 @@ function Verdict({ m, onRun }: { m: MetricDetail; onRun: (id: string) => void })
   );
 }
 
+/** Which agents asked about the metric here in 7 days, what they got, and whether it is held back. */
+function AgentsAsked({
+  agents,
+  label,
+  go,
+}: {
+  agents: NonNullable<MetricDetail["agents"]>;
+  label: string;
+  go: ReturnType<typeof useProjectNav>;
+}) {
+  if (agents.questions === 0 && !agents.heldBack) return null;
+  const times = agents.questions === 1 ? "once" : `${agents.questions} times`;
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">Agents</h3>
+      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+        <span>
+          {agents.questions
+            ? `Asked ${times} in the last 7 days.`
+            : "Not asked in the last 7 days."}
+        </span>
+        {agents.heldBack ? (
+          <span className="text-fg-muted">Held back from agents while it is {label}.</span>
+        ) : null}
+        <Button variant="link" size="sm" onClick={() => go("agents", { search: { rule: true } })}>
+          {agents.heldBack ? "Change on the Agents page" : "What agents get"}
+        </Button>
+      </p>
+      {agents.byAgent.length ? (
+        <div className="overflow-hidden rounded-md border border-border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Agent</TableHead>
+                <TableHead className="w-[64px] text-right">Asked</TableHead>
+                <TableHead className="w-[110px]">Last asked</TableHead>
+                <TableHead className="w-[130px]">Told</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {agents.byAgent.map((a) => (
+                <TableRow key={a.agentId ?? a.name}>
+                  <TableCell>
+                    {a.agentId ? (
+                      <Button
+                        variant="link"
+                        size="sm"
+                        onClick={() => go("agents", { search: { agent: a.agentId ?? "" } })}
+                      >
+                        {a.name}
+                      </Button>
+                    ) : (
+                      <span className="text-fg-muted">{a.name} (revoked)</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{a.asked}</TableCell>
+                  <TableCell className="whitespace-nowrap">{relativeTime(a.lastAt)}</TableCell>
+                  <TableCell>
+                    {a.held ? (
+                      <HeldBack />
+                    ) : (
+                      <StatusBadge status={metricStatus[a.state]}>
+                        {metricLabel[a.state]}
+                      </StatusBadge>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function MetricPanel({
   workspace,
   project,
@@ -128,6 +211,9 @@ export function MetricPanel({
       <div className="flex flex-col gap-5">
         {m.description ? <p className="text-sm text-fg-muted">{m.description}</p> : null}
         <Verdict m={m} onRun={(id) => go(`runs/${id}`)} />
+        {m.agents ? (
+          <AgentsAsked agents={m.agents} label={metricLabel[m.health.state]} go={go} />
+        ) : null}
 
         <section className="flex flex-col gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">

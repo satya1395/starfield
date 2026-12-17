@@ -1015,6 +1015,11 @@ export function useProjectSettingsAction(workspace: string, project: string) {
           qc.invalidateQueries({ queryKey: [...base, "tokens"] });
           qc.invalidateQueries({ queryKey: ["agents", workspace, project] });
           break;
+        case "set_agent_rule":
+          // The Agents page shows the rule; the Metrics page marks what it holds back.
+          qc.invalidateQueries({ queryKey: ["agents", workspace, project] });
+          qc.invalidateQueries({ queryKey: ["metrics", workspace, project] });
+          break;
         case "set_notification":
         case "pause":
         case "resume":

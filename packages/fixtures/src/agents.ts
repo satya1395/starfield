@@ -1,13 +1,19 @@
-import type {
-  AgentClient,
-  AgentDetail,
-  AgentOutcome,
-  AgentQuestion,
-  AgentSummary,
-  AgentsPage,
-  MetricHealthState,
+import {
+  type AgentClient,
+  type AgentDetail,
+  type AgentOutcome,
+  type AgentQuestion,
+  type AgentRule,
+  type AgentSummary,
+  type AgentsPage,
+  DEFAULT_AGENT_RULE,
+  isHeldBack,
+  type MetricAgents,
+  type MetricDetail,
+  type MetricHealthState,
+  type MetricList,
 } from "@starfield/contracts";
-import { metricsList } from "./metrics";
+import { metricDetail, metricsList } from "./metrics";
 
 /**
  * Agents connected to acme-analytics and the questions they asked the MCP server. The seed writes
@@ -72,6 +78,8 @@ export type AgentQuestionSample = {
   env: "prod" | "staging";
   outcome: AgentOutcome;
   warned: boolean;
+  /** Held back by the project's rule (the default holds Broken back). */
+  held: boolean;
   detail: string | null;
 };
 
@@ -89,6 +97,7 @@ const read = (
   env,
   outcome,
   warned: outcome !== "healthy" && outcome !== "no_metric",
+  held: outcome === "broken",
   detail: null,
 });
 const listed = (agent: string, minutesAgo: number): AgentQuestionSample => ({
@@ -99,15 +108,19 @@ const listed = (agent: string, minutesAgo: number): AgentQuestionSample => ({
   env: "prod",
   outcome: "listed",
   warned: true,
-  detail: "8 metrics, 6 not healthy",
+  held: false,
+  detail: "8 metrics, 6 not healthy, 1 held back",
 });
 
-/** Newest first. The metrics are ones both the seeded project and the mock metric layer define. */
+/**
+ * Newest first. The metrics are ones both the seeded project and the mock metric layer define;
+ * neither has built Staging, so a metric there is Broken and the default rule holds it back.
+ */
 export const AGENT_QUESTION_SAMPLES: AgentQuestionSample[] = [
   read("claude", 2, "gross_sales", "old_data"),
   listed("claude", 3),
   read("release", 62, "average_order", "old_data"),
-  read("release", 63, "new_customers", "test_warning", "staging"),
+  read("release", 63, "new_customers", "broken", "staging"),
   read("claude", 210, "new_customers", "test_warning"),
   read("claude", 211, "average_order", "old_data"),
   read("claude", 1450, "gross_sales", "old_data"),
@@ -166,7 +179,65 @@ function question(q: AgentQuestionSample, i: number, now: Date): AgentQuestion {
     environmentSlug: q.env,
     outcome: q.outcome,
     warned: q.warned,
+    held: q.held,
     detail: q.detail,
+  };
+}
+
+let rule: AgentRule = DEFAULT_AGENT_RULE;
+export const agentRule = () => rule;
+/** The mock's set_agent_rule. */
+export function setAgentRule(next: AgentRule) {
+  rule = next;
+}
+
+const inLastWeek = (q: AgentQuestionSample) => q.minutesAgo <= 7 * 24 * 60;
+const answeredRead = (q: AgentQuestionSample, env: string) =>
+  q.env === env && q.metric !== null && q.outcome !== "no_metric" && q.outcome !== "error";
+
+/** The Metrics page: the metric layer, agents' questions per metric (7 days) and the rule. */
+export function metricsPage(env: string): MetricList {
+  const agents: Record<string, MetricAgents> = {};
+  for (const q of AGENT_QUESTION_SAMPLES) {
+    if (!answeredRead(q, env) || !inLastWeek(q) || !q.metric) continue;
+    const names = new Set(
+      AGENT_QUESTION_SAMPLES.filter((x) => x.metric === q.metric && answeredRead(x, env)).map(
+        (x) => x.agent,
+      ),
+    );
+    agents[q.metric] = { questions: (agents[q.metric]?.questions ?? 0) + 1, agents: names.size };
+  }
+  return { ...metricsList(env), agents, agentRule: rule };
+}
+
+/** A metric's panel: its detail, and which agents asked about it here in 7 days. */
+export function metricPanel(name: string, env: string, now = new Date()): MetricDetail | null {
+  const d = metricDetail(name, env);
+  if (!d) return null;
+  const mine = AGENT_QUESTION_SAMPLES.filter(
+    (q) => q.metric === name && answeredRead(q, env) && inLastWeek(q),
+  );
+  const byAgent = new Map<string, NonNullable<MetricDetail["agents"]>["byAgent"][number]>();
+  for (const q of mine) {
+    const held = byAgent.get(q.agent);
+    if (held) held.asked += 1;
+    else
+      byAgent.set(q.agent, {
+        agentId: revoked.has(q.agent) ? null : q.agent,
+        name: AGENT_SAMPLES.find((a) => a.key === q.agent)?.name ?? q.agent,
+        asked: 1,
+        lastAt: new Date(now.getTime() - q.minutesAgo * 60_000).toISOString(),
+        state: q.outcome as MetricHealthState,
+        held: q.held,
+      });
+  }
+  return {
+    ...d,
+    agents: {
+      questions: mine.length,
+      heldBack: isHeldBack(rule, d.health.state),
+      byAgent: [...byAgent.values()].sort((a, b) => b.asked - a.asked),
+    },
   };
 }
 
@@ -174,6 +245,7 @@ export function agentsPage(now = new Date()): AgentsPage {
   return {
     agents: summaries(now),
     recent: AGENT_QUESTION_SAMPLES.map((q, i) => question(q, i, now)),
+    rule,
   };
 }
 
@@ -241,4 +313,5 @@ export function revokeAgent(id: string) {
 export function resetAgents() {
   connected = [];
   revoked = new Set();
+  rule = DEFAULT_AGENT_RULE;
 }

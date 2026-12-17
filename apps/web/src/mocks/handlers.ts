@@ -256,7 +256,7 @@ export const handlers = [
   ),
 
   http.get("/api/workspaces/:workspace/projects/:project/metrics", ({ request }) =>
-    HttpResponse.json(fx.metricsList(new URL(request.url).searchParams.get("env") ?? "prod")),
+    HttpResponse.json(fx.metricsPage(new URL(request.url).searchParams.get("env") ?? "prod")),
   ),
   http.get("/api/workspaces/:workspace/projects/:project/agents", () =>
     HttpResponse.json(fx.agentsPage()),
@@ -270,7 +270,7 @@ export const handlers = [
   http.get(
     "/api/workspaces/:workspace/projects/:project/metrics/:metric",
     ({ params, request }) => {
-      const d = fx.metricDetail(
+      const d = fx.metricPanel(
         String(params.metric),
         new URL(request.url).searchParams.get("env") ?? "prod",
       );

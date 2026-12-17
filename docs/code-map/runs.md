@@ -63,7 +63,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
    Queued connection tests go first ([`claimConnectionTest`](../../apps/api/src/routes/runner.ts#L155)). Then one
    `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)` moves the oldest queued run whose lowercased connection type
    is advertised to `running` and sets `claimed_at`, `heartbeat_at`, `runner_id`, `runner_protocol`. Sample runs need
-   protocol ≥ [`RUNNER_PROTOCOL_SAMPLE`](../../packages/contracts/src/index.ts#L2470). A run waits while another
+   protocol ≥ [`RUNNER_PROTOCOL_SAMPLE`](../../packages/contracts/src/index.ts#L2562). A run waits while another
    run of the same pull request is ahead of it ([`waitsForPullRequest`](../../apps/api/src/lib/runQueue.ts#L11)), since
    both build one schema; the relaunch sweep skips it too. Claim uses the system pool,
    outside any tenant scope.
@@ -73,7 +73,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
    (`job.dbtVersion ?? project.dbtVersion`, [`asDbtLine`](../../packages/contracts/src/index.ts#L44)). Only then does it
    write `started_at`, `runner_token_hash`, `runner_token_expires_at` (24 h) and `dbt_version`, call
    [`startCheck`](../../apps/api/src/lib/checkRuns.ts#L102) and return
-   [`RunSpec`](../../packages/contracts/src/index.ts#L2478). On any throw,
+   [`RunSpec`](../../packages/contracts/src/index.ts#L2570). On any throw,
    [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L377) fails the run (`Could not start: …`, metric
    `RunCouldNotStart`) and the loop tries the next queued run, at most 5 per request, then 204.
 6. **Switch to the run token.** [`ApiClient.for_work`](../../apps/runner/starfield_runner/api.py#L30) sends
@@ -217,9 +217,9 @@ Steps: `pending → run → pass | fail | cancel`, or `pending → skip`.
 
 | Defined in | Symbols |
 |---|---|
-| Tables | [`runs`](../../packages/db/src/schema.ts#L338), [`runSteps`](../../packages/db/src/schema.ts#L413), [`runLogs`](../../packages/db/src/schema.ts#L434), [`runResults`](../../packages/db/src/schema.ts#L972), [`artifacts`](../../packages/db/src/schema.ts#L998), [`usageRecords`](../../packages/db/src/schema.ts#L1019), [`connectionTests`](../../packages/db/src/schema.ts#L1037) |
-| Wire types | [`RunnerClaimRequest`](../../packages/contracts/src/index.ts#L2472), [`RunSpec`](../../packages/contracts/src/index.ts#L2478), [`RunnerStepUpdate`](../../packages/contracts/src/index.ts#L2539), [`RunnerLogBatch`](../../packages/contracts/src/index.ts#L2548), [`RunnerResultsBatch`](../../packages/contracts/src/index.ts#L2562), [`RunnerFinish`](../../packages/contracts/src/index.ts#L2594), [`RunnerHeartbeat`](../../packages/contracts/src/index.ts#L2612), [`ConnectionTestSpec`](../../packages/contracts/src/index.ts#L2601) |
-| Protocol versions | [`RUNNER_PROTOCOLS`](../../packages/contracts/src/index.ts#L2467) (API serves), [`PROTOCOL`](../../apps/runner/starfield_runner/api.py#L12) (runner sends); history in [SECURITY.md](../SECURITY.md#runner-protocol-versions-served) |
+| Tables | [`runs`](../../packages/db/src/schema.ts#L343), [`runSteps`](../../packages/db/src/schema.ts#L418), [`runLogs`](../../packages/db/src/schema.ts#L439), [`runResults`](../../packages/db/src/schema.ts#L979), [`artifacts`](../../packages/db/src/schema.ts#L1005), [`usageRecords`](../../packages/db/src/schema.ts#L1026), [`connectionTests`](../../packages/db/src/schema.ts#L1044) |
+| Wire types | [`RunnerClaimRequest`](../../packages/contracts/src/index.ts#L2564), [`RunSpec`](../../packages/contracts/src/index.ts#L2570), [`RunnerStepUpdate`](../../packages/contracts/src/index.ts#L2631), [`RunnerLogBatch`](../../packages/contracts/src/index.ts#L2640), [`RunnerResultsBatch`](../../packages/contracts/src/index.ts#L2654), [`RunnerFinish`](../../packages/contracts/src/index.ts#L2686), [`RunnerHeartbeat`](../../packages/contracts/src/index.ts#L2704), [`ConnectionTestSpec`](../../packages/contracts/src/index.ts#L2693) |
+| Protocol versions | [`RUNNER_PROTOCOLS`](../../packages/contracts/src/index.ts#L2559) (API serves), [`PROTOCOL`](../../apps/runner/starfield_runner/api.py#L12) (runner sends); history in [SECURITY.md](../SECURITY.md#runner-protocol-versions-served) |
 
 **Sample project.** `POST sample-project` creates a `sample=true` project, a DuckDB connection with
 `secret_arn = sample://duckdb` and a `sample_build` job, then calls `createRun`. `profileFor` returns a DuckDB profile

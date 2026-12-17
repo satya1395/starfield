@@ -67,8 +67,8 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/workspaces/:workspace/projects/:project/metrics`](../../apps/api/src/routes/metrics.ts#L17) |  |
-| GET | [`/api/workspaces/:workspace/projects/:project/metrics/:metric`](../../apps/api/src/routes/metrics.ts#L30) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/metrics`](../../apps/api/src/routes/metrics.ts#L18) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/metrics/:metric`](../../apps/api/src/routes/metrics.ts#L38) |  |
 
 ## [routes/models.ts](../../apps/api/src/routes/models.ts)
 
@@ -104,19 +104,19 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/workspaces/:workspace/projects/:project/environments`](../../apps/api/src/routes/projectSettings.ts#L156) | `EnvironmentsPage` |
-| POST | [`/api/workspaces/:workspace/projects/:project/environments`](../../apps/api/src/routes/projectSettings.ts#L257) | `EnvironmentInput`, `EnvironmentConfig` |
-| PUT | [`/api/workspaces/:workspace/projects/:project/environments/:id`](../../apps/api/src/routes/projectSettings.ts#L310) | `EnvironmentInput`, `EnvironmentConfig` |
-| POST | [`/api/workspaces/:workspace/projects/:project/environments/actions`](../../apps/api/src/routes/projectSettings.ts#L375) | `EnvironmentsAction` |
-| GET | [`/api/workspaces/:workspace/projects/:project/repository`](../../apps/api/src/routes/projectSettings.ts#L464) | `RepositoryPage` |
-| PUT | [`/api/workspaces/:workspace/projects/:project/repository/settings`](../../apps/api/src/routes/projectSettings.ts#L490) | `RepositorySettings` |
-| GET | [`/api/workspaces/:workspace/projects/:project/settings`](../../apps/api/src/routes/projectSettings.ts#L517) | `ProjectSettingsPage` |
-| GET | [`/api/workspaces/:workspace/projects/:project/settings/general`](../../apps/api/src/routes/projectSettings.ts#L550) | `ProjectSettingsGeneralTab` |
-| GET | [`/api/workspaces/:workspace/projects/:project/settings/members`](../../apps/api/src/routes/projectSettings.ts#L585) | `ProjectSettingsMembersTab` |
-| GET | [`/api/workspaces/:workspace/projects/:project/settings/tokens`](../../apps/api/src/routes/projectSettings.ts#L660) | `ProjectSettingsTokensTab` |
-| POST | [`/api/workspaces/:workspace/projects/:project/settings/actions`](../../apps/api/src/routes/projectSettings.ts#L688) | `ProjectSettingsAction` |
-| GET | [`/api/workspaces/:workspace/projects/:project/home`](../../apps/api/src/routes/projectSettings.ts#L871) | `HomeSummary` |
-| GET | [`/api/workspaces/:workspace/projects/:project/badges`](../../apps/api/src/routes/projectSettings.ts#L1139) | `ProjectBadges` |
+| GET | [`/api/workspaces/:workspace/projects/:project/environments`](../../apps/api/src/routes/projectSettings.ts#L159) | `EnvironmentsPage` |
+| POST | [`/api/workspaces/:workspace/projects/:project/environments`](../../apps/api/src/routes/projectSettings.ts#L260) | `EnvironmentInput`, `EnvironmentConfig` |
+| PUT | [`/api/workspaces/:workspace/projects/:project/environments/:id`](../../apps/api/src/routes/projectSettings.ts#L313) | `EnvironmentInput`, `EnvironmentConfig` |
+| POST | [`/api/workspaces/:workspace/projects/:project/environments/actions`](../../apps/api/src/routes/projectSettings.ts#L378) | `EnvironmentsAction` |
+| GET | [`/api/workspaces/:workspace/projects/:project/repository`](../../apps/api/src/routes/projectSettings.ts#L467) | `RepositoryPage` |
+| PUT | [`/api/workspaces/:workspace/projects/:project/repository/settings`](../../apps/api/src/routes/projectSettings.ts#L493) | `RepositorySettings` |
+| GET | [`/api/workspaces/:workspace/projects/:project/settings`](../../apps/api/src/routes/projectSettings.ts#L520) | `ProjectSettingsPage` |
+| GET | [`/api/workspaces/:workspace/projects/:project/settings/general`](../../apps/api/src/routes/projectSettings.ts#L553) | `ProjectSettingsGeneralTab` |
+| GET | [`/api/workspaces/:workspace/projects/:project/settings/members`](../../apps/api/src/routes/projectSettings.ts#L588) | `ProjectSettingsMembersTab` |
+| GET | [`/api/workspaces/:workspace/projects/:project/settings/tokens`](../../apps/api/src/routes/projectSettings.ts#L663) | `ProjectSettingsTokensTab` |
+| POST | [`/api/workspaces/:workspace/projects/:project/settings/actions`](../../apps/api/src/routes/projectSettings.ts#L691) | `ProjectSettingsAction` |
+| GET | [`/api/workspaces/:workspace/projects/:project/home`](../../apps/api/src/routes/projectSettings.ts#L899) | `HomeSummary` |
+| GET | [`/api/workspaces/:workspace/projects/:project/badges`](../../apps/api/src/routes/projectSettings.ts#L1167) | `ProjectBadges` |
 
 ## [routes/quality.ts](../../apps/api/src/routes/quality.ts)
 

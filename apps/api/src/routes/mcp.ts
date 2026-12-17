@@ -1,8 +1,10 @@
 import {
   type AgentOutcome,
+  agentGuidance,
+  heldBackGuidance,
+  isHeldBack,
   MCP_PATH,
   type MetricHealth,
-  type MetricHealthState,
 } from "@starfield/contracts";
 import { and, asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
@@ -10,6 +12,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getDb, schema } from "../db";
 import { env } from "../env";
+import { readAgentRule } from "../lib/agentReads";
 import { type Refusal, requireApiToken, type TokenVars } from "../lib/apiTokens";
 import { readMetricDetail, readMetricList } from "../lib/metricReads";
 import { defineRoute, newRouter } from "../lib/openapi";
@@ -35,21 +38,19 @@ Prefer a metric here over writing your own SQL for the same number. Every metric
 - failed_test: current, but it includes rows that failed a test. Say so with the number.
 - old_data: a build behind it failed, so it is only true up to an earlier build. Never present it as today's figure; say which build it is true up to.
 - broken: it has no trustworthy build. Do not use it; say why.
-Each metric's \`guidance\` says this in one sentence for its own state.`;
+Each metric's \`guidance\` says this in one sentence for its own state.
+A metric marked heldBack is one this project does not share while it is in that state: you get its name, state and reason only. Do not give a figure for it; tell your user why.`;
 
-const GUIDANCE: Record<MetricHealthState, (h: MetricHealth) => string> = {
-  healthy: () => "Current and tested: present it normally.",
-  test_warning: (h) => `Current, but a test warned: ${h.reason ?? ""} Mention it if it matters.`,
-  failed_test: (h) =>
-    `Current, but it includes rows that failed a test: ${h.reason ?? ""} Say so when you give it.`,
-  old_data: (h) =>
-    `Do not present this as current. It is only true up to run #${h.trueUpTo?.number ?? "?"}${
-      h.trueUpTo ? ` (${h.trueUpTo.at})` : ""
-    } because ${h.reason ?? "a later build failed."}`,
-  broken: (h) => `Do not use this metric: ${h.reason ?? "it has no trustworthy build."}`,
-};
+const withGuidance = (h: MetricHealth) => ({ ...h, guidance: agentGuidance(h) });
 
-const withGuidance = (h: MetricHealth) => ({ ...h, guidance: GUIDANCE[h.state](h) });
+/** A metric the project's rule holds back: its name, state and reason, nothing to quote. */
+const heldBack = (name: string, label: string, h: MetricHealth, url: string) => ({
+  name,
+  label,
+  heldBack: true,
+  health: { state: h.state, reason: h.reason, guidance: heldBackGuidance(name, h.reason) },
+  url,
+});
 
 const environmentArg = {
   type: "string",
@@ -116,6 +117,7 @@ type Asked = {
   environment?: { slug: string; name: string } | null;
   outcome: AgentOutcome;
   warned?: boolean;
+  held?: boolean;
   detail?: string | null;
 };
 
@@ -169,6 +171,7 @@ async function record(c: TokenContext, tool: string, text: string, asked: Asked)
     environmentName: asked.environment?.name ?? null,
     outcome: asked.outcome,
     warned: asked.warned ?? false,
+    held: asked.held ?? false,
     detail: asked.detail ?? null,
   });
 }
@@ -203,24 +206,34 @@ async function callTool(c: TokenContext, name: string, args: unknown): Promise<A
     case "list_metrics": {
       const a = ListArgs.parse(args ?? {});
       const environment = await environmentNamed(c, a.environment);
-      const list = await readMetricList(scope, environment.slug);
+      const [list, rule] = await Promise.all([
+        readMetricList(scope, environment.slug),
+        readAgentRule(scope),
+      ]);
       const unhealthy = list.metrics.filter((m) => m.health.state !== "healthy").length;
+      const held = list.metrics.filter((m) => isHeldBack(rule, m.health.state)).length;
       const value = {
         project: p.name,
         environment: list.environment,
         lastRun: list.lastRun,
         counts: list.counts,
-        metrics: list.metrics.map((m) => ({
-          name: m.name,
-          label: m.label,
-          description: m.description,
-          type: m.type,
-          builtOn: m.models,
-          health: withGuidance(m.health),
-          url: metricUrl(environment.slug, m.name),
-        })),
+        metrics: list.metrics.map((m) =>
+          isHeldBack(rule, m.health.state)
+            ? heldBack(m.name, m.label, m.health, metricUrl(environment.slug, m.name))
+            : {
+                name: m.name,
+                label: m.label,
+                description: m.description,
+                type: m.type,
+                builtOn: m.models,
+                health: withGuidance(m.health),
+                url: metricUrl(environment.slug, m.name),
+              },
+        ),
       };
-      const detail = `${list.metrics.length} metrics, ${unhealthy} not healthy`;
+      const detail = `${list.metrics.length} metrics, ${unhealthy} not healthy${
+        held ? `, ${held} held back` : ""
+      }`;
       return {
         value,
         line: `list_metrics in ${environment.name}: ${detail}`,
@@ -230,13 +243,31 @@ async function callTool(c: TokenContext, name: string, args: unknown): Promise<A
     case "read_metric": {
       const a = ReadArgs.parse(args ?? {});
       const environment = await environmentNamed(c, a.environment);
-      const m = await readMetricDetail(scope, environment.slug, a.name);
+      const [m, rule] = await Promise.all([
+        readMetricDetail(scope, environment.slug, a.name),
+        readAgentRule(scope),
+      ]);
       if (!m)
         throw new ToolError(
           `No metric named "${a.name}". Call list_metrics for the names.`,
           `read_metric ${a.name} in ${environment.name}: no such metric`,
           { metric: a.name, environment, outcome: "no_metric" },
         );
+      const asked = {
+        metric: m.name,
+        environment,
+        outcome: m.health.state,
+        warned: m.health.state !== "healthy",
+      };
+      if (isHeldBack(rule, m.health.state))
+        return {
+          value: {
+            ...heldBack(m.name, m.label, m.health, metricUrl(environment.slug, m.name)),
+            environment: m.environment,
+          },
+          line: `read_metric ${m.name} in ${environment.name}: ${m.health.state}, held back`,
+          asked: { ...asked, held: true },
+        };
       const value = {
         name: m.name,
         label: m.label,
@@ -261,12 +292,7 @@ async function callTool(c: TokenContext, name: string, args: unknown): Promise<A
       return {
         value,
         line: `read_metric ${m.name} in ${environment.name}: ${m.health.state}`,
-        asked: {
-          metric: m.name,
-          environment,
-          outcome: m.health.state,
-          warned: m.health.state !== "healthy",
-        },
+        asked,
       };
     }
     default:

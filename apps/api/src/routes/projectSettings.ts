@@ -1,4 +1,6 @@
 import {
+  AGENT_RULE_LABELS,
+  AGENT_RULE_STATES,
   asDbtLine,
   EnvironmentConfig,
   EnvironmentInput,
@@ -19,6 +21,7 @@ import {
 import { minutes } from "@starfield/fixtures";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
+import { readAgentRule } from "../lib/agentReads";
 import { mintApiToken } from "../lib/apiTokens";
 import { connectionAllowedFor } from "../lib/connections";
 import { queueConnectionTest } from "../lib/connectionTests";
@@ -704,6 +707,7 @@ export const projectSettingsRoutes = newRouter<Vars>()
         "revoke_invite",
         "create_token",
         "revoke_token",
+        "set_agent_rule",
         "pause",
         "resume",
         "delete",
@@ -833,6 +837,30 @@ export const projectSettingsRoutes = newRouter<Vars>()
               actorLabel: user.name,
               tag: "TOKEN",
               text: `Revoked API token ${revoked[0].name}`,
+              projectSlug: p.slug,
+            });
+          break;
+        }
+        case "set_agent_rule": {
+          if (!body.agentRule) throw badRequest("agentRule is required");
+          const before = await readAgentRule({ workspaceId: workspace.id, projectId: p.id });
+          await db
+            .update(schema.projects)
+            .set({ agentRule: body.agentRule, updatedAt: new Date() })
+            .where(
+              and(eq(schema.projects.workspaceId, workspace.id), eq(schema.projects.id, p.id)),
+            );
+          const changed = AGENT_RULE_STATES.filter((s) => before[s] !== body.agentRule?.[s]).map(
+            (s) =>
+              `${AGENT_RULE_LABELS[s]} ${body.agentRule?.[s] === "hold" ? "held back" : "sent with a warning"}`,
+          );
+          if (changed.length)
+            await db.insert(schema.auditEvents).values({
+              workspaceId: workspace.id,
+              actorUserId: user.id,
+              actorLabel: user.name,
+              tag: "AGENT",
+              text: `Changed what agents get: ${changed.join(", ")}`,
               projectSlug: p.slug,
             });
           break;
