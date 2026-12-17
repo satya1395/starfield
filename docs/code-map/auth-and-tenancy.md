@@ -159,8 +159,9 @@ sequenceDiagram
       the Metrics screen, and add a sentence of guidance per health state. A token's other scopes add the tools in
       [`lib/agentTools.ts`](../../apps/api/src/lib/agentTools.ts#L1): `search_models`, `read_model` and `lineage`
       (`models:read`) read through the Lineage and Model detail functions in `routes/models.ts` (`readLineage`,
-      `readModelDetail`, `readModelColumns`); `run_status` and `failing_tests` (`runs:read`) read `runs`,
-      `run_results` and `tests`. They answer with names, states, counts, dbt's messages and links, never warehouse
+      `readModelDetail`, `readModelColumns`); `run_status` and `failing_tests` (`runs:read`) read `runs` and
+      `run_results`. Test results come from each environment's own runs (latest per test, 30 days), not the shared
+      `tests` table, which only names a test's model; a test lists the metrics built on its model or downstream of it. They answer with names, states, counts, dbt's messages and links, never warehouse
       rows. `tools/list` and `initialize`'s instructions show only what the token's scopes allow, and a call outside
       them is answered with the scope it needs. Every tool call writes an audit row at the
       `tools/call` boundary, failures included (unknown environment or metric, invalid arguments, unknown tool): tag

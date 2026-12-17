@@ -13,7 +13,7 @@ import {
   type ProjectTokenScope,
   TOKEN_SCOPE_LABELS,
 } from "@starfield/contracts";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getDb, schema } from "../db";
@@ -156,7 +156,16 @@ export const SCOPED_TOOLS: { scope: ProjectTokenScope; tool: Record<string, unkn
       inputSchema: {
         type: "object",
         properties: {
-          run: { type: "integer", minimum: 1, description: "A run's number, such as 4812." },
+          run: {
+            type: "integer",
+            minimum: 1,
+            description: "A run's number, such as 4812, in any environment.",
+          },
+          page: {
+            type: "integer",
+            minimum: 1,
+            description: "Problems come 100 at a time; page 2 is the next 100.",
+          },
           environment: environmentArg,
         },
       },
@@ -169,8 +178,8 @@ export const SCOPED_TOOLS: { scope: ProjectTokenScope; tool: Record<string, unkn
       name: "failing_tests",
       title: "Failing tests",
       description:
-        "Every test failing or warning in production now: its model, severity, how many rows it found, when it last ran, and the metrics built on that model with their health. Muted tests are marked.",
-      inputSchema: { type: "object", properties: {} },
+        "Every test failing or warning in the environment now, from its latest result in that environment's runs: its model, severity, how many rows it found, the run it last ran in, and the metrics it can affect (built on its model or downstream of it) with their health. Muted tests are marked.",
+      inputSchema: { type: "object", properties: { environment: environmentArg } },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
   },
@@ -188,7 +197,7 @@ export const SCOPE_INSTRUCTIONS: Partial<Record<ProjectTokenScope, string>> = {
   "models:read":
     "search_models, read_model and lineage show the dbt models behind the metrics: what each is built from, its columns and tests, and how its last build went. When a metric is not healthy, follow its model upstream with lineage to the step that failed.",
   "runs:read":
-    "run_status shows recent runs and what failed in one; failing_tests lists the tests failing in production now and the metrics they affect.",
+    "run_status shows recent runs and what failed in one; failing_tests lists the tests failing in an environment now and the metrics they can affect.",
 };
 
 const SearchArgs = z.object({
@@ -205,6 +214,7 @@ const LineageArgs = ModelArgs.extend({
 });
 const RunArgs = z.object({
   run: z.number().int().min(1).optional(),
+  page: z.number().int().min(1).default(1),
   environment: z.string().min(1).default("prod"),
 });
 
@@ -213,22 +223,111 @@ const MAX_NODES = 100;
 const MAX_MESSAGE = 400;
 const bad = (s: NodeStatus) => s === "fail" || s === "warn";
 
-/** Metrics per model they are built on, with their health in the environment; none if no layer. */
-async function metricsByModel(p: Project, envSlug: string) {
-  const byModel = new Map<string, { name: string; state: string }[]>();
+type Affected = { name: string; state: string; builtOn: string[]; direct: boolean };
+
+/**
+ * For each node, the metrics it feeds: those built on it (`direct`) and those built on anything
+ * downstream of it, with their health in the environment. A failed test on `stg_orders` reaches
+ * every metric on `orders`. Empty when the project's metric layer has not been read yet.
+ */
+async function metricsFed(p: Project, envSlug: string, graph: LineageGraph) {
+  const fed = new Map<string, Affected[]>();
+  let metrics: { name: string; models: string[]; health: { state: string } }[] = [];
   try {
-    const list = await readMetricList({ workspaceId: p.workspaceId, projectId: p.id }, envSlug);
-    for (const m of list.metrics)
-      for (const model of m.models)
-        byModel.set(model, [
-          ...(byModel.get(model) ?? []),
-          { name: m.name, state: m.health.state },
-        ]);
+    metrics = (await readMetricList({ workspaceId: p.workspaceId, projectId: p.id }, envSlug))
+      .metrics;
   } catch (e) {
-    // A project whose metric layer has not been read yet has no metrics to add.
     if (!(e instanceof HTTPException && e.status === 404)) throw e;
   }
-  return byModel;
+  const parents = new Map<string, string[]>();
+  for (const e of graph.edges) parents.set(e.to, [...(parents.get(e.to) ?? []), e.from]);
+  for (const m of metrics) {
+    const seen = new Set<string>();
+    const todo = [...m.models];
+    while (todo.length) {
+      const id = todo.pop() as string;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      todo.push(...(parents.get(id) ?? []));
+    }
+    for (const id of seen)
+      fed.set(id, [
+        ...(fed.get(id) ?? []),
+        { name: m.name, state: m.health.state, builtOn: m.models, direct: m.models.includes(id) },
+      ]);
+  }
+  return fed;
+}
+
+/** How far back a test's last result in an environment is looked for. */
+const TEST_WINDOW_DAYS = 30;
+
+/**
+ * Each test's latest result in one environment's own runs, with the model it checks. Read from
+ * `run_results`, not the shared `tests` table, which any environment that feeds lineage updates:
+ * an answer about production must not carry a staging result.
+ */
+async function testResultsIn(p: Project, envSlug: string) {
+  const db = getDb();
+  const rr = schema.runResults;
+  const since = new Date(Date.now() - TEST_WINDOW_DAYS * 86_400_000);
+  const [latest, known] = await Promise.all([
+    db
+      .selectDistinctOn([rr.name], {
+        name: rr.name,
+        status: rr.status,
+        rows: rr.failures,
+        run: schema.runs.number,
+        at: schema.runs.finishedAt,
+      })
+      .from(rr)
+      .innerJoin(schema.runs, eq(schema.runs.id, rr.runId))
+      .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))
+      .where(
+        and(
+          eq(rr.workspaceId, p.workspaceId),
+          eq(schema.runs.projectId, p.id),
+          eq(schema.environments.slug, envSlug),
+          eq(rr.type, "test"),
+          gte(schema.runs.createdAt, since),
+        ),
+      )
+      .orderBy(rr.name, desc(schema.runs.number), desc(rr.step), desc(rr.createdAt)),
+    db
+      .select({
+        name: schema.tests.name,
+        model: schema.tests.model,
+        type: schema.tests.type,
+        severity: schema.tests.severity,
+        muted: schema.tests.muted,
+      })
+      .from(schema.tests)
+      .where(and(eq(schema.tests.workspaceId, p.workspaceId), eq(schema.tests.projectId, p.id))),
+  ]);
+  const about = new Map(known.map((t) => [t.name, t]));
+  return latest.map((r) => {
+    const v = r.status.toLowerCase();
+    const status =
+      v === "pass" || v === "success"
+        ? "pass"
+        : v === "warn"
+          ? "warn"
+          : v === "skipped" || v === "skip"
+            ? "skipped"
+            : "fail";
+    const t = about.get(r.name);
+    return {
+      name: r.name,
+      model: t?.model ?? null,
+      type: t?.type ?? null,
+      severity: t?.severity ?? null,
+      muted: t?.muted ?? false,
+      status,
+      rows: r.rows ?? 0,
+      run: r.run,
+      at: r.at?.toISOString() ?? null,
+    };
+  });
 }
 
 export async function callScopedTool(
@@ -306,10 +405,11 @@ export async function callScopedTool(
     case "read_model": {
       const a = ModelArgs.parse(args ?? {});
       const environment = await environmentNamed(p, a.environment);
-      const [detail, columns, metrics] = await Promise.all([
+      const [detail, columns, graph, results] = await Promise.all([
         readModelDetail(p, a.name, environment.slug),
         readModelColumns(p, a.name),
-        metricsByModel(p, environment.slug),
+        readLineage(p, environment.slug),
+        testResultsIn(p, environment.slug),
       ]);
       if (!detail || !columns)
         throw notFound(
@@ -317,7 +417,22 @@ export async function callScopedTool(
           `read_model ${a.name} in ${environment.name}: no such model`,
           { subject: a.name, environment, outcome: "not_found" },
         );
+      const fed = await metricsFed(p, environment.slug, graph);
       const d = detail.decision;
+      // Tests from this environment's own runs; the build line without the shared tests' count.
+      const tests = results
+        .filter((t) => t.model === detail.id)
+        .sort((x, y) => (x.status === "pass" ? 1 : 0) - (y.status === "pass" ? 1 : 0));
+      const passed = tests.filter((t) => t.status === "pass").length;
+      const testsLine = tests.length
+        ? `${passed} of ${tests.length} test${tests.length === 1 ? "" : "s"} pass`
+        : `no test results in ${environment.name}`;
+      const built = d.title
+        .split(" · ")
+        .filter((part) => !/tests? pass$|^no tests$/.test(part))
+        .join(" · ");
+      const summary = `${built} · ${testsLine}`;
+      const lastStatus = detail.history.at(-1)?.status;
       const value = {
         name: detail.id,
         kind: detail.kind,
@@ -329,12 +444,20 @@ export async function callScopedTool(
         schema: detail.schema,
         environment,
         lastBuild: {
-          summary: d.title,
-          detail: d.body,
+          summary,
+          status: lastStatus ?? "unknown",
           run: d.run ? { number: d.run.number, url: runUrl(d.run.number) } : null,
-          failingTest: d.failing ? { name: d.failing.test, rows: d.failing.rows } : null,
         },
         recentBuilds: { note: detail.historyNote, builds: detail.history },
+        tests: tests.map((t) => ({
+          name: t.name,
+          status: t.status,
+          rows: t.rows,
+          run: t.run,
+          at: t.at,
+          muted: t.muted,
+        })),
+        testsFrom: `Each test's latest result in ${environment.name}'s runs of the last ${TEST_WINDOW_DAYS} days.`,
         builtFrom: detail.neighbours
           .filter((n) => n.direction === "upstream")
           .map((n) => ({ name: n.id, lastBuild: n.status })),
@@ -345,23 +468,31 @@ export async function callScopedTool(
           name: c.name,
           type: c.type,
           description: c.description,
-          tests: c.tests.map((t) => ({
-            test: t.label,
-            status: t.tone === "err" ? "fail" : t.tone === "warn" ? "warn" : "pass",
-          })),
+          // A column's test, matched to its result the way the Columns tab matches them.
+          tests: c.tests.map((label) => {
+            const kind = label.label.split(" ")[0] ?? label.label;
+            const hit = tests.find((t) => t.name.includes(kind) && t.name.includes(c.name));
+            return { test: label.label, status: hit?.status ?? "not run" };
+          }),
         })),
-        metrics: metrics.get(detail.id) ?? [],
+        metrics: (fed.get(detail.id) ?? []).map((m) => ({
+          name: m.name,
+          state: m.state,
+          ...(m.direct ? {} : { through: m.builtOn }),
+        })),
         url: modelUrl(environment.slug, detail.id),
       };
       return {
         value,
-        line: `read_model ${detail.id} in ${environment.name}: ${d.title}`,
+        line: `read_model ${detail.id} in ${environment.name}: ${summary}`,
         asked: {
           subject: detail.id,
           environment,
           outcome: "listed",
-          warned: d.tone === "err" || d.tone === "warn",
-          detail: d.title,
+          warned:
+            (lastStatus !== undefined && bad(lastStatus)) ||
+            tests.some((t) => !t.muted && (t.status === "fail" || t.status === "warn")),
+          detail: summary,
         },
       };
     }
@@ -369,10 +500,8 @@ export async function callScopedTool(
     case "lineage": {
       const a = LineageArgs.parse(args ?? {});
       const environment = await environmentNamed(p, a.environment);
-      const [graph, metrics] = await Promise.all([
-        readLineage(p, environment.slug),
-        metricsByModel(p, environment.slug),
-      ]);
+      const graph = await readLineage(p, environment.slug);
+      const metrics = await metricsFed(p, environment.slug, graph);
       const start = graph.nodes.find((n) => n.id === a.name);
       if (!start)
         throw notFound(
@@ -415,7 +544,9 @@ export async function callScopedTool(
           kind: n?.kind,
           lastBuild: n?.status,
           tests: n?.tests,
-          metrics: metrics.get(id) ?? [],
+          metrics: (metrics.get(id) ?? [])
+            .filter((m) => m.direct)
+            .map((m) => ({ name: m.name, state: m.state })),
         };
       };
       const all = [
@@ -423,7 +554,8 @@ export async function callScopedTool(
         ...[...up].sort((x, y) => x[1] - y[1]).map(([id, d]) => node(id, "upstream", d)),
         ...[...down].sort((x, y) => x[1] - y[1]).map(([id, d]) => node(id, "downstream", d)),
       ];
-      const nodes = all.slice(0, MAX_NODES);
+      // Nearest first in both directions, so a cut keeps what is closest (the sort is stable).
+      const nodes = all.sort((x, y) => x.distance - y.distance).slice(0, MAX_NODES);
       const kept = new Set(nodes.map((n) => n.name));
       const problems = nodes.filter((n) => n.lastBuild && bad(n.lastBuild));
       const detail = `${up.size} upstream, ${down.size} downstream${
@@ -474,6 +606,7 @@ export async function callScopedTool(
         finishedAt: r.finishedAt,
         durationMs: r.durationMs,
         environment: schema.environments.slug,
+        environmentName: schema.environments.name,
       };
       const inProject = and(eq(r.workspaceId, p.workspaceId), eq(r.projectId, p.id));
       const inEnv = and(inProject, eq(schema.environments.slug, environment.slug));
@@ -548,6 +681,7 @@ export async function callScopedTool(
           });
       }
       const order = { fail: 0, warn: 1, skipped: 2 } as Record<string, number>;
+      const from = (a.page - 1) * MAX_NODES;
       problems.sort((x, y) => (order[x.status as string] ?? 3) - (order[y.status as string] ?? 3));
       const brief = (x: (typeof recent)[number]) => ({
         number: x.number,
@@ -569,7 +703,14 @@ export async function callScopedTool(
               result: picked.result,
               durationMs: picked.durationMs,
               counts,
-              problems: problems.slice(0, MAX_NODES),
+              problems: problems.slice(from, from + MAX_NODES),
+              ...(problems.length > from + MAX_NODES || a.page > 1
+                ? {
+                    note: `Problems ${Math.min(from + 1, problems.length)}–${Math.min(from + MAX_NODES, problems.length)} of ${problems.length}${
+                      problems.length > from + MAX_NODES ? `; pass page ${a.page + 1} for more` : ""
+                    }.`,
+                  }
+                : {}),
             }
           : null,
         ...(picked ? {} : { note: `No run has finished in ${environment.name} yet.` }),
@@ -577,12 +718,16 @@ export async function callScopedTool(
       const detail = picked
         ? `run #${picked.number} ${picked.status}${counts.fail ? `, ${counts.fail} failed` : ""}`
         : "no finished run";
+      // A run asked for by number may be in another environment: record the one it ran in.
+      const ranIn = picked
+        ? { slug: picked.environment, name: picked.environmentName }
+        : environment;
       return {
         value,
-        line: `run_status${a.run ? ` #${a.run}` : ""} in ${environment.name}: ${detail}`,
+        line: `run_status${a.run ? ` #${a.run}` : ""} in ${ranIn.name}: ${detail}`,
         asked: {
           subject: a.run ? `#${a.run}` : null,
-          environment,
+          environment: ranIn,
           outcome: "listed",
           warned: picked ? picked.status === "failed" || picked.status === "warning" : false,
           detail,
@@ -591,51 +736,22 @@ export async function callScopedTool(
     }
 
     case "failing_tests": {
-      const db = getDb();
-      const [production] = await db
-        .select({ slug: schema.environments.slug, name: schema.environments.name })
-        .from(schema.environments)
-        .where(
-          and(
-            eq(schema.environments.workspaceId, p.workspaceId),
-            eq(schema.environments.projectId, p.id),
-            eq(schema.environments.kind, "production"),
-          ),
-        )
-        .limit(1);
-      const environment = production ?? { slug: "prod", name: "Production" };
-      const [rows, metrics] = await Promise.all([
-        db
-          .select({
-            name: schema.tests.name,
-            model: schema.tests.model,
-            type: schema.tests.type,
-            severity: schema.tests.severity,
-            status: schema.tests.status,
-            rows: schema.tests.rows,
-            lastRunAt: schema.tests.lastRunAt,
-            muted: schema.tests.muted,
-            history: schema.tests.history,
-          })
-          .from(schema.tests)
-          .where(
-            and(
-              eq(schema.tests.workspaceId, p.workspaceId),
-              eq(schema.tests.projectId, p.id),
-              inArray(schema.tests.status, ["fail", "warn"]),
-            ),
-          )
-          .orderBy(asc(schema.tests.name)),
-        metricsByModel(p, environment.slug),
+      const a = SearchArgs.pick({ environment: true }).parse(args ?? {});
+      const environment = await environmentNamed(p, a.environment);
+      const [results, graph] = await Promise.all([
+        testResultsIn(p, environment.slug),
+        readLineage(p, environment.slug),
       ]);
+      const fed = await metricsFed(p, environment.slug, graph);
+      const rows = results.filter((t) => t.status === "fail" || t.status === "warn");
       const rank = (t: (typeof rows)[number]) => (t.muted ? 2 : t.status === "fail" ? 0 : 1);
-      rows.sort((x, y) => rank(x) - rank(y));
+      rows.sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
       const live = rows.filter((t) => !t.muted);
       const failing = live.filter((t) => t.status === "fail").length;
       const warning = live.length - failing;
       const value = {
         environment,
-        note: "Test results are kept for production. For another environment, run_status lists the tests that failed in one of its runs.",
+        note: `Each test's latest result in ${environment.name}'s runs of the last ${TEST_WINDOW_DAYS} days. A metric listed under a test is built on its model or on something downstream of it.`,
         failing,
         warning,
         muted: rows.length - live.length,
@@ -646,10 +762,14 @@ export async function callScopedTool(
           severity: t.severity,
           status: t.status,
           rows: t.rows,
-          lastRunAt: t.lastRunAt?.toISOString() ?? null,
+          run: t.run,
+          at: t.at,
           muted: t.muted,
-          flaky: (t.history.match(/f/g)?.length ?? 0) >= 2 && t.history.endsWith("g"),
-          metrics: metrics.get(t.model) ?? [],
+          metrics: (t.model ? (fed.get(t.model) ?? []) : []).map((m) => ({
+            name: m.name,
+            state: m.state,
+            ...(m.direct ? {} : { through: m.builtOn }),
+          })),
           url: `${base}/tests?${new URLSearchParams({ q: t.name })}`,
         })),
       };

@@ -7,7 +7,7 @@ import {
   type MetricList,
   RUNNER_PROTOCOL_CURRENT,
 } from "@starfield/contracts";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
@@ -1114,21 +1114,72 @@ describe("API tokens and the MCP server", () => {
     expect(latest.run.number).toBeGreaterThanOrEqual(2);
     expect(latest.recent.length).toBeGreaterThan(0);
 
-    const failing = (await use("failing_tests")).structuredContent as {
-      environment: { slug: string };
-      tests: { name: string; status: string }[];
-    };
-    const now = await getSystemDb()
-      .select({ name: schema.tests.name })
-      .from(schema.tests)
+    // Test results come from each environment's own runs: a staging failure stays in staging.
+    const db = getSystemDb();
+    const [staging] = await db
+      .select({ id: schema.environments.id })
+      .from(schema.environments)
       .where(
         and(
-          eq(schema.tests.projectId, ids.project),
-          inArray(schema.tests.status, ["fail", "warn"]),
+          eq(schema.environments.projectId, ids.project),
+          eq(schema.environments.slug, "staging"),
         ),
       );
-    expect(failing.environment.slug).toBe("prod");
-    expect(new Set(failing.tests.map((t) => t.name))).toEqual(new Set(now.map((t) => t.name)));
+    const [stagingRun] = await db
+      .insert(schema.runs)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        number: 9001,
+        jobName: "Staging build",
+        environmentId: staging?.id as string,
+        status: "failed",
+        trigger: "manual",
+        commands: ["dbt build"],
+        startedAt: new Date(),
+        finishedAt: new Date(),
+      })
+      .returning({ id: schema.runs.id });
+    await db.insert(schema.runResults).values({
+      workspaceId: ids.workspace,
+      runId: stagingRun?.id as string,
+      step: 1,
+      uniqueId: "test.shop.stg_payments",
+      type: "test",
+      name: "stg_payments",
+      status: "fail",
+      failures: 7,
+    });
+    type Failing = {
+      environment: { slug: string };
+      tests: {
+        name: string;
+        status: string;
+        run: number;
+        metrics: { name: string; through?: string[] }[];
+      }[];
+    };
+    const prodTests = (await use("failing_tests")).structuredContent as Failing;
+    expect(prodTests.environment.slug).toBe("prod");
+    expect(prodTests.tests.some((t) => t.run === 9001)).toBe(false);
+    const stagingTests = (await use("failing_tests", { environment: "staging" }))
+      .structuredContent as Failing;
+    const leaked = stagingTests.tests.find((t) => t.name === "stg_payments");
+    expect(leaked).toEqual(expect.objectContaining({ status: "fail", run: 9001 }));
+    // stg_payments feeds orders, so the metrics on orders are affected too.
+    expect(leaked?.metrics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "gross_sales", through: ["orders"] }),
+      ]),
+    );
+    // A run asked for by number is recorded in the environment it ran in.
+    expect((await use("run_status", { run: 9001 })).isError).toBe(false);
+    const asked = (await (await call(`${base}/agents`)).json()) as {
+      recent: { tool: string; environmentSlug: string | null }[];
+    };
+    expect(asked.recent[0]).toEqual(
+      expect.objectContaining({ tool: "run_status", environmentSlug: "staging" }),
+    );
 
     // A model that does not exist is an answer, recorded as not found with what was asked.
     const missing = await use("read_model", { name: "nope" });
