@@ -21,7 +21,7 @@ import { stream } from "hono/streaming";
 import { ZodError } from "zod";
 import { getDb, getSystemDb, schema, withTenant } from "../db";
 import { env } from "../env";
-import { artifactKey, artifactStore } from "../lib/artifacts";
+import { artifactKey, artifactStore, artifactText } from "../lib/artifacts";
 import { startCheck } from "../lib/checkRuns";
 import { finalizeRun } from "../lib/finalizeRun";
 import { cloneToken } from "../lib/github";
@@ -255,12 +255,10 @@ async function storedJson(runId: string, name: string): Promise<unknown> {
     .where(and(eq(schema.artifacts.runId, runId), eq(schema.artifacts.name, name)))
     .limit(1);
   if (!row) return null;
-  const body = await artifactStore().get(row.storageKey);
-  if (!body) return null;
-  const chunks: Buffer[] = [];
-  for await (const chunk of body) chunks.push(Buffer.from(chunk as Uint8Array));
+  const text = await artifactText(row.storageKey);
+  if (text === null) return null;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(text);
   } catch {
     return null;
   }

@@ -155,7 +155,7 @@ export const AGENT_QUESTION_SAMPLES: AgentQuestionSample[] = [
   read("release", 62, "average_order", "old_data"),
   read("release", 63, "new_customers", "broken", "staging"),
   read("claude", 210, "new_customers", "test_warning"),
-  read("claude", 211, "average_order", "old_data"),
+  { ...read("claude", 211, "average_order", "old_data"), tool: "metric_sql" },
   read("claude", 1450, "gross_sales", "old_data"),
   read("claude", 1452, "orders_placed", "old_data"),
   listed("release", 1500),

@@ -269,6 +269,8 @@ export interface GraphNode {
   kind: NodeKind;
   materialization: string;
   upstream: string[];
+  /** The table's name in the warehouse when it is not `name`. */
+  alias?: string;
 }
 
 /** A node's latest result in the environment, and its latest successful one. */

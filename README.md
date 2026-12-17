@@ -143,6 +143,13 @@ pnpm dev:runner
 
 Then press **Run now** on the `local_build` job.
 
+To let the API write a metric's SQL for agents, install its compiler once with
+[uv](https://docs.astral.sh/uv/) (the API image already has it):
+
+```bash
+uv sync --directory apps/api/metric-compiler
+```
+
 Other commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm storybook`,
 `pnpm verify` (all four checks).
 
@@ -216,9 +223,9 @@ Code:
 claude mcp add --transport http starfield https://<your-console>/api/mcp --header "Authorization: Bearer <token>"
 ```
 
-The SQL for a metric follows (milestone 8 on the [roadmap](ROADMAP.md)): the assistant asks for a
-metric, starfield returns the SQL and whether the data behind it can be trusted, and the assistant
-runs it with its own warehouse access. starfield does not call an LLM for it.
+For a number, the assistant asks for the metric (`metric_sql`), starfield returns the SQL and whether
+the data behind it can be trusted, and the assistant runs it with its own warehouse access. starfield
+does not run it and does not call an LLM for it.
 The engineers' Ask in milestone 9 uses the LLM provider and key your company chooses.
 
 starfield already holds the context an assistant needs to be right rather than plausible: each

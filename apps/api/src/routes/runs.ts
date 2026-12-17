@@ -785,6 +785,7 @@ export const runRoutes = newRouter<Vars>()
         "run_results.json": "Per-node timing and status",
         "sources.json": "Source freshness results",
         "catalog.json": "Column-level catalog (docs)",
+        "semantic_manifest.json": "Metrics and semantic models, as dbt compiles them",
         "logs.txt": "Full run log, all steps",
       };
       return c.json(

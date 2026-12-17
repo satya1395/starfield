@@ -46,6 +46,8 @@ export function Asked({ q }: { q: AgentQuestion }) {
       return <span>Listed metrics</span>;
     case "read_metric":
       return about ? <span>Read {mono(about)}</span> : mono(q.tool);
+    case "metric_sql":
+      return about ? <span>SQL for {mono(about)}</span> : mono(q.tool);
     case "search_models":
       return about ? <span>Searched models for “{about}”</span> : <span>Listed models</span>;
     case "read_model":
@@ -251,7 +253,8 @@ export function AgentsPage({
         <span className="flex-1" />
         <span className="text-xs text-fg-subtle">
           Tools: <span className="font-mono">list_metrics</span> ·{" "}
-          <span className="font-mono">read_metric</span>
+          <span className="font-mono">read_metric</span> ·{" "}
+          <span className="font-mono">metric_sql</span>
         </span>
       </div>
       <RuleCard rule={data.rule} onChange={() => onSearch({ rule: true })} />

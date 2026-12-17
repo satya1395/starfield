@@ -32,6 +32,8 @@ export interface ManifestNode {
   folder: string;
   materialization: string;
   schema: string;
+  /** The table's name in the warehouse when dbt gives it another one than `name`, else "". */
+  alias: string;
   description: string;
   owner: string;
   tags: string[];
@@ -224,6 +226,7 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
           ? "source"
           : str(config.materialized) || (kind === "seed" ? "seed" : "view"),
       schema: str(node.schema),
+      alias: kind === "source" || str(node.alias) === name ? "" : str(node.alias),
       description: str(node.description),
       owner: ownerOf(node),
       tags: [...new Set([...strings(node.tags), ...strings(config.tags)])],
@@ -330,6 +333,7 @@ export async function ingestManifest(opts: {
         uniqueId: n.uniqueId,
         description: n.description,
         schema: n.schema,
+        alias: n.alias,
         tags: n.tags,
         owner: n.owner,
         columns: n.columns,
@@ -351,6 +355,7 @@ export async function ingestManifest(opts: {
         uniqueId: excluded("unique_id"),
         description: excluded("description"),
         schema: excluded("schema"),
+        alias: excluded("alias"),
         tags: excluded("tags"),
         owner: excluded("owner"),
         columns: excluded("columns"),

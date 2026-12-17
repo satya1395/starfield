@@ -63,41 +63,41 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
    Queued connection tests go first ([`claimConnectionTest`](../../apps/api/src/routes/runner.ts#L155)). Then one
    `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)` moves the oldest queued run whose lowercased connection type
    is advertised to `running` and sets `claimed_at`, `heartbeat_at`, `runner_id`, `runner_protocol`. Sample runs need
-   protocol ≥ [`RUNNER_PROTOCOL_SAMPLE`](../../packages/contracts/src/index.ts#L2585). A run waits while another
+   protocol ≥ [`RUNNER_PROTOCOL_SAMPLE`](../../packages/contracts/src/index.ts#L2690). A run waits while another
    run of the same pull request is ahead of it ([`waitsForPullRequest`](../../apps/api/src/lib/runQueue.ts#L11)), since
    both build one schema; the relaunch sweep skips it too. Claim uses the system pool,
    outside any tenant scope.
-5. **Build the spec.** [`buildSpec`](../../apps/api/src/routes/runner.ts#L415) loads the run's rows, refuses a project
+5. **Build the spec.** [`buildSpec`](../../apps/api/src/routes/runner.ts#L413) loads the run's rows, refuses a project
    removed from its GitHub installation, mints a clone token ([`cloneToken`](../../apps/api/src/lib/github.ts#L223)),
    resolves the profile ([`profileFor`](../../apps/api/src/lib/secrets.ts#L141)) and the dbt line
    (`job.dbtVersion ?? project.dbtVersion`, [`asDbtLine`](../../packages/contracts/src/index.ts#L44)). Only then does it
    write `started_at`, `runner_token_hash`, `runner_token_expires_at` (24 h) and `dbt_version`, call
    [`startCheck`](../../apps/api/src/lib/checkRuns.ts#L102) and return
-   [`RunSpec`](../../packages/contracts/src/index.ts#L2593). On any throw,
-   [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L377) fails the run (`Could not start: …`, metric
+   [`RunSpec`](../../packages/contracts/src/index.ts#L2698). On any throw,
+   [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L375) fails the run (`Could not start: …`, metric
    `RunCouldNotStart`) and the loop tries the next queued run, at most 5 per request, then 204.
 6. **Switch to the run token.** [`ApiClient.for_work`](../../apps/runner/starfield_runner/api.py#L30) sends
    `spec.runToken`. [`requireRunToken`](../../apps/api/src/routes/runner.ts#L102) guards `/api/runner/runs/:id/*`: it
    reads the run on the system pool, checks hash and expiry, and runs the handler inside
    [`withTenant`](../../apps/api/src/db.ts#L49) (one RLS-fenced transaction). The client retries 5xx and network errors
    on [`RETRY_DELAYS`](../../apps/runner/starfield_runner/api.py#L16); 4xx raises at once.
-7. **Execute steps.** [`execute`](../../apps/runner/starfield_runner/executor.py#L407) starts
-   [`_heartbeat_loop`](../../apps/runner/starfield_runner/executor.py#L160) (5 s) and PATCHes each step to `run`
+7. **Execute steps.** [`execute`](../../apps/runner/starfield_runner/executor.py#L409) starts
+   [`_heartbeat_loop`](../../apps/runner/starfield_runner/executor.py#L162) (5 s) and PATCHes each step to `run`
    ([`steps/:index`](../../apps/api/src/routes/runner.ts#L575) also recomputes `runs.progress_*`/`result` and bumps
    `heartbeat_at`). After a failed step, later steps are reported `skip` without running.
-8. **Prepare the workspace.** [`prepare_workspace`](../../apps/runner/starfield_runner/executor.py#L186) recreates
+8. **Prepare the workspace.** [`prepare_workspace`](../../apps/runner/starfield_runner/executor.py#L188) recreates
    `RUNNER_WORKDIR/run-<number>`, then copies the baked sample, copies a `RUNNER_LOCAL_REPOS` checkout, or runs
    `git clone --depth 1` with the spec's installation token (else `GITHUB_TOKEN`); `ci`/`merge` runs then check out
-   `repo.sha`. Git output goes through [`redact_secrets`](../../apps/runner/starfield_runner/executor.py#L85); a failure
-   becomes one ERROR line from [`git_failure_reason`](../../apps/runner/starfield_runner/executor.py#L62) raised as
-   [`StepError`](../../apps/runner/starfield_runner/executor.py#L30).
-   [`_write_profile`](../../apps/runner/starfield_runner/executor.py#L258) writes `profiles.yml` under the profile name
+   `repo.sha`. Git output goes through [`redact_secrets`](../../apps/runner/starfield_runner/executor.py#L87); a failure
+   becomes one ERROR line from [`git_failure_reason`](../../apps/runner/starfield_runner/executor.py#L64) raised as
+   [`StepError`](../../apps/runner/starfield_runner/executor.py#L32).
+   [`_write_profile`](../../apps/runner/starfield_runner/executor.py#L260) writes `profiles.yml` under the profile name
    in `dbt_project.yml`; [`_fetch_defer_state`](../../apps/runner/starfield_runner/executor.py#L220) downloads the
-   production manifest from [`defer-manifest`](../../apps/api/src/routes/runner.ts#L539) for deferred jobs.
-9. **Run dbt.** [`run_dbt`](../../apps/runner/starfield_runner/executor.py#L332) rejects commands not starting with
+   production manifest from [`defer-manifest`](../../apps/api/src/routes/runner.ts#L537) for deferred jobs.
+9. **Run dbt.** [`run_dbt`](../../apps/runner/starfield_runner/executor.py#L334) rejects commands not starting with
    `dbt`, uses [`dbt_binary`](../../apps/runner/starfield_runner/dbt_lines.py#L45) (`/opt/dbt/<line>/bin/dbt`, then
    `/opt/dbt/default`, then PATH) and appends `--log-format json --target <env slug>`, plus `--threads` for
-   node-executing subcommands. [`_without_state_flags`](../../apps/runner/starfield_runner/executor.py#L230) strips
+   node-executing subcommands. [`_without_state_flags`](../../apps/runner/starfield_runner/executor.py#L232) strips
    `--state`/`--defer` selectors when no production manifest exists. The image builds one venv per line of
    [`dbt-versions.json`](../../packages/contracts/dbt-versions.json) with
    [`install-dbt-lines.py main`](../../apps/runner/install-dbt-lines.py#L17), which also writes
@@ -107,18 +107,19 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     [`POST logs`](../../apps/api/src/routes/runner.ts#L619), which numbers `n` per (run, step) from `max(n)` and groups
     consecutive routine lines into one `collapse_group`.
 11. **Results and artifacts.** After every dbt step, pass or fail,
-    [`report_results`](../../apps/runner/starfield_runner/executor.py#L397) posts
+    [`report_results`](../../apps/runner/starfield_runner/executor.py#L399) posts
     [`load_run_results`](../../apps/runner/starfield_runner/results.py#L14) +
     [`load_sources`](../../apps/runner/starfield_runner/results.py#L52) to
     [`POST results`](../../apps/api/src/routes/runner.ts#L656) (skipped for `dbt docs …`), which inserts `run_results`
     and updates project `tests` (by name) and `sources`.
-    [`upload_artifacts`](../../apps/runner/starfield_runner/executor.py#L381) then posts each existing `target/` file to
+    [`upload_artifacts`](../../apps/runner/starfield_runner/executor.py#L383) then posts each existing `target/` file to
     [`POST artifacts`](../../apps/api/src/routes/runner.ts#L748):
     [`artifactStore`](../../apps/api/src/lib/artifacts.ts#L98) (S3 if `ARTIFACTS_BUCKET`, else `ARTIFACTS_DIR`) at
     [`artifactKey`](../../apps/api/src/lib/artifacts.ts#L106) `<workspaceId>/<runId>/<name>`, upserted on (run_id, name).
-    `manifest.json`/`catalog.json` go through [`ingestGraphArtifact`](../../apps/api/src/routes/runner.ts#L274) →
-    [`parseManifest`](../../apps/api/src/lib/manifest.ts#L157) →
-    [`ingestManifest`](../../apps/api/src/lib/manifest.ts#L294) when the environment `contributes_to_lineage`; only
+    `semantic_manifest.json` (dbt's metric definitions) is only stored; `metric_sql` compiles from it later.
+    `manifest.json`/`catalog.json` go through [`ingestGraphArtifact`](../../apps/api/src/routes/runner.ts#L272) →
+    [`parseManifest`](../../apps/api/src/lib/manifest.ts#L159) →
+    [`ingestManifest`](../../apps/api/src/lib/manifest.ts#L297) when the environment `contributes_to_lineage`; only
     production deletes model rows ([`runEnvironment`](../../apps/api/src/routes/runner.ts#L234)). The same
     manifest's semantic layer goes through [`parseMetrics`](../../apps/api/src/lib/metricLayer.ts#L80) →
     [`ingestMetrics`](../../apps/api/src/lib/metricLayer.ts#L204) into `metrics`, under the same rules. A metric's
@@ -134,7 +135,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     [`merge_steps`](../../apps/runner/starfield_runner/results.py#L124) so a node built twice counts once. Status is
     `failed` if a step failed (or an error escaped a step, such as the API out of retries), `warning` if a test or a
     source warned (counted on the merged nodes), else `succeeded`. A step reports only the `target/` files its own
-    command wrote ([`written_since`](../../apps/runner/starfield_runner/executor.py#L376)), so `dbt debug` after a build
+    command wrote ([`written_since`](../../apps/runner/starfield_runner/executor.py#L378)), so `dbt debug` after a build
     does not report the build's results again. Cancel
     ([`POST actions`](../../apps/api/src/routes/runs.ts#L824)) on a claimed run only sets `cancel_requested`; the
     heartbeat returns it, and a watcher thread on every child process (dbt and git) sends SIGINT, then kills after
@@ -151,7 +152,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     [`recordLastBuilds`](../../apps/api/src/lib/finalizeRun.ts#L15) (`models.last_*`, lineage environments only, and
     only when the run recorded build results), [`recordRunUsage`](../../apps/api/src/lib/plan.ts#L199) and
     [`scheduleAlertEvaluation`](../../apps/api/src/alerts/evaluate.ts#L73) (after commit). Its other callers are
-    [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L377) (with `couldNotStart`, and `durationMs: null` so
+    [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L375) (with `couldNotStart`, and `durationMs: null` so
     nothing is billed), [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L166) and the cancel of an unclaimed run
     in [`runs.ts`](../../apps/api/src/routes/runs.ts#L927).
 14. **Sweep.** [`tick`](../../apps/api/src/scheduler/index.ts#L69) (30 s, advisory lock) runs
@@ -169,7 +170,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     [`useRunStatus`](../../apps/web/src/lib/api/queries.ts#L315) at 1 s and refetches everything on the terminal
     transition, and tails [`stepLogsQuery`](../../apps/web/src/lib/api/queries.ts#L344) with a `since` cursor at 700 ms.
     The failure banner body is the failed step's last ERROR line, else its `sub`, else `runs.result`. Tabs read
-    `run_results`; downloads go through [`streamArtifact`](../../apps/api/src/routes/runner.ts#L1101). The Sources tab
+    `run_results`; downloads go through [`streamArtifact`](../../apps/api/src/routes/runner.ts#L1099). The Sources tab
     shows dbt's own freshness age (`run_results.freshness_minutes`), falling back to `max_loaded_at` and then to the
     status plus when the check ran. See [web-app.md](web-app.md).
 16. **Re-run.** [`POST actions`](../../apps/api/src/routes/runs.ts#L836) with `rerun_all`, `rerun_from_failure` or
@@ -217,14 +218,14 @@ Steps: `pending → run → pass | fail | cancel`, or `pending → skip`.
 
 | Defined in | Symbols |
 |---|---|
-| Tables | [`runs`](../../packages/db/src/schema.ts#L343), [`runSteps`](../../packages/db/src/schema.ts#L418), [`runLogs`](../../packages/db/src/schema.ts#L439), [`runResults`](../../packages/db/src/schema.ts#L982), [`artifacts`](../../packages/db/src/schema.ts#L1008), [`usageRecords`](../../packages/db/src/schema.ts#L1029), [`connectionTests`](../../packages/db/src/schema.ts#L1047) |
-| Wire types | [`RunnerClaimRequest`](../../packages/contracts/src/index.ts#L2587), [`RunSpec`](../../packages/contracts/src/index.ts#L2593), [`RunnerStepUpdate`](../../packages/contracts/src/index.ts#L2654), [`RunnerLogBatch`](../../packages/contracts/src/index.ts#L2663), [`RunnerResultsBatch`](../../packages/contracts/src/index.ts#L2677), [`RunnerFinish`](../../packages/contracts/src/index.ts#L2709), [`RunnerHeartbeat`](../../packages/contracts/src/index.ts#L2727), [`ConnectionTestSpec`](../../packages/contracts/src/index.ts#L2716) |
-| Protocol versions | [`RUNNER_PROTOCOLS`](../../packages/contracts/src/index.ts#L2582) (API serves), [`PROTOCOL`](../../apps/runner/starfield_runner/api.py#L12) (runner sends); history in [SECURITY.md](../SECURITY.md#runner-protocol-versions-served) |
+| Tables | [`runs`](../../packages/db/src/schema.ts#L343), [`runSteps`](../../packages/db/src/schema.ts#L418), [`runLogs`](../../packages/db/src/schema.ts#L439), [`runResults`](../../packages/db/src/schema.ts#L986), [`artifacts`](../../packages/db/src/schema.ts#L1012), [`usageRecords`](../../packages/db/src/schema.ts#L1033), [`connectionTests`](../../packages/db/src/schema.ts#L1051) |
+| Wire types | [`RunnerClaimRequest`](../../packages/contracts/src/index.ts#L2692), [`RunSpec`](../../packages/contracts/src/index.ts#L2698), [`RunnerStepUpdate`](../../packages/contracts/src/index.ts#L2759), [`RunnerLogBatch`](../../packages/contracts/src/index.ts#L2768), [`RunnerResultsBatch`](../../packages/contracts/src/index.ts#L2782), [`RunnerFinish`](../../packages/contracts/src/index.ts#L2814), [`RunnerHeartbeat`](../../packages/contracts/src/index.ts#L2832), [`ConnectionTestSpec`](../../packages/contracts/src/index.ts#L2821) |
+| Protocol versions | [`RUNNER_PROTOCOLS`](../../packages/contracts/src/index.ts#L2687) (API serves), [`PROTOCOL`](../../apps/runner/starfield_runner/api.py#L12) (runner sends); history in [SECURITY.md](../SECURITY.md#runner-protocol-versions-served) |
 
 **Sample project.** `POST sample-project` creates a `sample=true` project, a DuckDB connection with
 `secret_arn = sample://duckdb` and a `sample_build` job, then calls `createRun`. `profileFor` returns a DuckDB profile
 without a path; the executor copies `Config.sample_dir` (`/examples/acme-analytics-dbt` in the image) and
-[`sample_profile`](../../apps/runner/starfield_runner/executor.py#L123) puts the database at `<workdir>/sample.duckdb`,
+[`sample_profile`](../../apps/runner/starfield_runner/executor.py#L125) puts the database at `<workdir>/sample.duckdb`,
 deleted with the workdir. It bills minutes like any run.
 
 ## Invariants and gotchas
@@ -255,7 +256,7 @@ deleted with the workdir. It bills minutes like any run.
 - **Secret project env vars are resolved at claim.** A secret variable's row holds a secret reference;
   `buildSpec` resolves it into `envVars` in the spec, which goes to the one runner that claimed the run and is never
   stored, and lists its key in `secretEnvKeys`. The runner masks those values, the profile's credentials, the clone
-  token and credentials in any URL in every log line it stores ([`mask`](../../apps/runner/starfield_runner/executor.py#L117)),
+  token and credentials in any URL in every log line it stores ([`mask`](../../apps/runner/starfield_runner/executor.py#L119)),
   because dbt prints what a macro logs. A reference with no value fails the claim, the same way a connection without credentials does.
 - **A job's `threads` and `timeout` win over the environment's.** `timeoutSeconds` (parsed from text such as
   `45 min`) goes in the spec; the runner stops dbt at it like a cancel, but the run ends `failed`, "timed out after N

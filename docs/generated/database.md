@@ -273,6 +273,7 @@ erDiagram
 | warned | boolean |  | `false` |  |
 | held | boolean |  | `false` |  |
 | detail | text | null |  |  |
+| sql | text | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |
 
 ### alert_deliveries
@@ -627,6 +628,7 @@ Unique: metrics_project_name_idx
 | has_tests | boolean |  | `true` |  |
 | suggested_tests | jsonb |  | yes |  |
 | unique_id | text |  | `` |  |
+| alias | text |  | `` |  |
 | description | text |  | `` |  |
 | schema | text |  | `` |  |
 | tags | jsonb |  | yes |  |

@@ -20,7 +20,9 @@ from .dbt_lines import dbt_binary, describe as describe_dbt, dbt_environ
 from .dbt_log import LogLine, parse_line, render_text
 from .results import describe, load_run_results, load_sources, merge_steps, summarize
 
-ARTIFACT_NAMES = ["manifest.json", "run_results.json", "sources.json", "catalog.json"]
+# semantic_manifest.json is what the API compiles metrics from (docs/design/query-metric.md);
+# dbt writes it only for projects with a semantic layer, and a missing file is skipped.
+ARTIFACT_NAMES = ["manifest.json", "run_results.json", "sources.json", "catalog.json", "semantic_manifest.json"]
 
 
 class Cancelled(Exception):

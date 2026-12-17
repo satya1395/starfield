@@ -1,0 +1,599 @@
+{
+  "semantic_models": [
+    {
+      "name": "orders",
+      "defaults": {
+        "agg_time_dimension": "order_date"
+      },
+      "description": "Orders and what was paid for them.",
+      "node_relation": {
+        "alias": "orders",
+        "schema_name": "marts",
+        "database": "analytics",
+        "relation_name": "analytics.marts.orders"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "order",
+          "description": null,
+          "type": "primary",
+          "role": null,
+          "expr": "order_id",
+          "metadata": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        },
+        {
+          "name": "customer",
+          "description": null,
+          "type": "foreign",
+          "role": null,
+          "expr": "customer_id",
+          "metadata": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        }
+      ],
+      "measures": [
+        {
+          "name": "order_total",
+          "agg": "sum",
+          "description": null,
+          "create_metric": false,
+          "expr": "amount",
+          "agg_params": null,
+          "metadata": null,
+          "non_additive_dimension": null,
+          "agg_time_dimension": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        },
+        {
+          "name": "order_count",
+          "agg": "count",
+          "description": null,
+          "create_metric": false,
+          "expr": "order_id",
+          "agg_params": null,
+          "metadata": null,
+          "non_additive_dimension": null,
+          "agg_time_dimension": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        }
+      ],
+      "dimensions": [
+        {
+          "name": "order_date",
+          "description": null,
+          "type": "time",
+          "datatype": null,
+          "is_partition": false,
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          },
+          "expr": null,
+          "metadata": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        },
+        {
+          "name": "status",
+          "description": null,
+          "type": "categorical",
+          "datatype": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": null,
+          "metadata": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": {
+        "meta": {}
+      }
+    },
+    {
+      "name": "customers",
+      "defaults": {
+        "agg_time_dimension": "first_order"
+      },
+      "description": "Customers and their first order.",
+      "node_relation": {
+        "alias": "customers",
+        "schema_name": "marts",
+        "database": "analytics",
+        "relation_name": "analytics.marts.customers"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "customer",
+          "description": null,
+          "type": "primary",
+          "role": null,
+          "expr": "customer_id",
+          "metadata": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        }
+      ],
+      "measures": [
+        {
+          "name": "customer_count",
+          "agg": "count_distinct",
+          "description": null,
+          "create_metric": false,
+          "expr": "customer_id",
+          "agg_params": null,
+          "metadata": null,
+          "non_additive_dimension": null,
+          "agg_time_dimension": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        }
+      ],
+      "dimensions": [
+        {
+          "name": "first_order",
+          "description": null,
+          "type": "time",
+          "datatype": null,
+          "is_partition": false,
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          },
+          "expr": null,
+          "metadata": null,
+          "label": null,
+          "config": {
+            "meta": {}
+          }
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": {
+        "meta": {}
+      }
+    }
+  ],
+  "metrics": [
+    {
+      "name": "gross_sales",
+      "description": "What customers paid, before refunds.",
+      "type": "simple",
+      "datatype": null,
+      "type_params": {
+        "measure": {
+          "name": "order_total",
+          "filter": null,
+          "alias": null,
+          "join_to_timespine": false,
+          "fill_nulls_with": null
+        },
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "input_measures": [
+          {
+            "name": "order_total",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": "Gross sales",
+      "config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "time_granularity": null
+    },
+    {
+      "name": "orders_placed",
+      "description": "Orders customers placed.",
+      "type": "simple",
+      "datatype": null,
+      "type_params": {
+        "measure": {
+          "name": "order_count",
+          "filter": null,
+          "alias": null,
+          "join_to_timespine": false,
+          "fill_nulls_with": null
+        },
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "input_measures": [
+          {
+            "name": "order_count",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": "Orders placed",
+      "config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "time_granularity": null
+    },
+    {
+      "name": "average_order",
+      "description": "Gross sales for each order.",
+      "type": "ratio",
+      "datatype": null,
+      "type_params": {
+        "measure": null,
+        "numerator": {
+          "name": "gross_sales",
+          "filter": null,
+          "alias": null,
+          "offset_window": null,
+          "offset_to_grain": null
+        },
+        "denominator": {
+          "name": "orders_placed",
+          "filter": null,
+          "alias": null,
+          "offset_window": null,
+          "offset_to_grain": null
+        },
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "input_measures": [
+          {
+            "name": "order_total",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          },
+          {
+            "name": "order_count",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": "Average order",
+      "config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "time_granularity": null
+    },
+    {
+      "name": "returned_sales",
+      "description": "Sales on orders that were returned.",
+      "type": "simple",
+      "datatype": null,
+      "type_params": {
+        "measure": {
+          "name": "order_total",
+          "filter": null,
+          "alias": null,
+          "join_to_timespine": false,
+          "fill_nulls_with": null
+        },
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "input_measures": [
+          {
+            "name": "order_total",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": {
+        "where_filters": [
+          {
+            "where_sql_template": "{{ Dimension('order__status') }} = 'returned'"
+          }
+        ]
+      },
+      "metadata": null,
+      "label": "Returned sales",
+      "config": {
+        "meta": {
+          "owner": "Data Platform"
+        }
+      },
+      "time_granularity": null
+    },
+    {
+      "name": "net_sales",
+      "description": "Gross sales minus returned sales.",
+      "type": "derived",
+      "datatype": null,
+      "type_params": {
+        "measure": null,
+        "numerator": null,
+        "denominator": null,
+        "expr": "gross_sales - returned_sales",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [
+          {
+            "name": "gross_sales",
+            "filter": null,
+            "alias": null,
+            "offset_window": null,
+            "offset_to_grain": null
+          },
+          {
+            "name": "returned_sales",
+            "filter": null,
+            "alias": null,
+            "offset_window": null,
+            "offset_to_grain": null
+          }
+        ],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "input_measures": [
+          {
+            "name": "order_total",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": "Net sales",
+      "config": {
+        "meta": {
+          "owner": "Finance"
+        }
+      },
+      "time_granularity": null
+    },
+    {
+      "name": "new_customers",
+      "description": "Customers placing their first order.",
+      "type": "simple",
+      "datatype": null,
+      "type_params": {
+        "measure": {
+          "name": "customer_count",
+          "filter": null,
+          "alias": null,
+          "join_to_timespine": false,
+          "fill_nulls_with": null
+        },
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "input_measures": [
+          {
+            "name": "customer_count",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": "New customers",
+      "config": {
+        "meta": {
+          "owner": "Growth"
+        }
+      },
+      "time_granularity": null
+    },
+    {
+      "name": "sales_to_date",
+      "description": "Gross sales added up over time.",
+      "type": "cumulative",
+      "datatype": null,
+      "type_params": {
+        "measure": {
+          "name": "order_total",
+          "filter": null,
+          "alias": null,
+          "join_to_timespine": false,
+          "fill_nulls_with": null
+        },
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [],
+        "conversion_type_params": null,
+        "cumulative_type_params": {
+          "window": null,
+          "grain_to_date": null,
+          "period_agg": "first",
+          "metric": null
+        },
+        "input_measures": [
+          {
+            "name": "order_total",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": false,
+            "fill_nulls_with": null
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": "Sales to date",
+      "config": {
+        "meta": {}
+      },
+      "time_granularity": null
+    },
+    {
+      "name": "sales_filled",
+      "description": "",
+      "type": "simple",
+      "datatype": null,
+      "type_params": {
+        "measure": {
+          "name": "order_total",
+          "filter": null,
+          "alias": null,
+          "join_to_timespine": true,
+          "fill_nulls_with": 0
+        },
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "input_measures": [
+          {
+            "name": "order_total",
+            "filter": null,
+            "alias": null,
+            "join_to_timespine": true,
+            "fill_nulls_with": 0
+          }
+        ],
+        "metric_aggregation_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": "Sales with empty days as zero",
+      "config": {
+        "meta": {}
+      },
+      "time_granularity": null
+    }
+  ],
+  "project_configuration": {
+    "time_spine_table_configurations": [],
+    "metadata": null,
+    "dsi_package_version": {
+      "major_version": "0",
+      "minor_version": "214",
+      "patch_version": "0"
+    },
+    "time_spines": [
+      {
+        "node_relation": {
+          "alias": "metricflow_time_spine",
+          "schema_name": "marts",
+          "database": "analytics",
+          "relation_name": "analytics.marts.metricflow_time_spine"
+        },
+        "primary_column": {
+          "name": "date_day",
+          "time_granularity": "day"
+        },
+        "custom_granularities": []
+      }
+    ]
+  },
+  "saved_queries": []
+}

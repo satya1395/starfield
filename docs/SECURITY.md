@@ -333,6 +333,15 @@ session cookie.
 - **Every MCP tool call is audited** in the workspace's audit log: the token's name, the tool, the
   metric and environment, and the health the answer carried. Creating and revoking tokens are
   audited too.
+- **A metric's SQL is written by starfield and run by the agent** (`metric_sql`), so a token never
+  reaches the warehouse. The request holds no SQL: filter values are quoted for the warehouse, and
+  names must be ones the project defines. The SQL given out is stored with the question.
+- **The compiler is a separate process** (`apps/api/metric-compiler`), because it parses projects'
+  files and agents' requests with a large library. It gets an empty environment and, in the image,
+  its own system user, so it can read neither the API's secrets nor its memory; `doas` lets the API
+  start that one command and nothing else. It may use 768 MB, write no files and start no processes.
+  It is not cut off from the network, and one process serves every workspace, so it holds the metric
+  definitions and table names of the projects asked about most recently.
 - **Browsers on other sites are refused.** A request whose `Origin` is not the console's origin
   gets 403, so a page cannot drive the server with a token it got hold of. MCP clients send no
   `Origin`.

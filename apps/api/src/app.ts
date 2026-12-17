@@ -10,6 +10,7 @@ import { githubRoutes } from "./routes/github";
 import { internalRoutes } from "./routes/internal";
 import { jobRoutes } from "./routes/jobs";
 import { mcpRoutes } from "./routes/mcp";
+import { metricSqlRoutes } from "./routes/metricSql";
 import { metricRoutes } from "./routes/metrics";
 import { modelRoutes } from "./routes/models";
 import { onboardingRoutes } from "./routes/onboarding";
@@ -82,6 +83,7 @@ export function createApp() {
   app.route("/", metricRoutes);
   app.route("/", agentRoutes);
   app.route("/", mcpRoutes);
+  app.route("/", metricSqlRoutes);
   app.route("/", projectSettingsRoutes);
   app.route("/", upgradeReportRoutes);
   app.route("/", workspaceAdminRoutes);

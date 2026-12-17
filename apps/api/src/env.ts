@@ -70,6 +70,11 @@ const Env = z.object({
   /** Local artifact store root; ARTIFACTS_BUCKET switches to S3. */
   ARTIFACTS_DIR: z.string().default(".artifacts"),
   ARTIFACTS_BUCKET: z.string().default(""),
+  /**
+   * The command that starts the metric compiler (`metric-compiler/compiler.py`), split on spaces.
+   * The image sets it; empty = the folder's own `.venv`, which `uv sync` creates.
+   */
+  METRIC_COMPILER: z.string().default(""),
   /** Dev map of secret ARN → profile/channel secret JSON. Never used in production. */
   RUNNER_SECRETS_FILE: z.string().default(".runner-secrets.json"),
   /** Secrets Manager name prefix for connection/channel secrets created by the app. */

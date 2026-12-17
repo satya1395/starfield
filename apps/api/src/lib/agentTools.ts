@@ -34,6 +34,8 @@ export type Asked = {
   warned?: boolean;
   held?: boolean;
   detail?: string | null;
+  /** metric_sql: the SQL it was given. */
+  sql?: string | null;
 };
 
 /** A mistake the agent can read and correct; `line` is what the audit log says about it. */
@@ -47,11 +49,15 @@ export class ToolError extends Error {
   }
 }
 
-/** A tool's answer, the audit line that records it, and what it asked. */
-export type Answer = { value: unknown; line: string; asked: Asked };
+/** A tool's answer, the audit line that records it, and what it asked: one entry per metric. */
+export type Answer = { value: unknown; line: string; asked: Asked | Asked[] };
 
 /** What a tool needs: the token's project, its workspace's slug for links, and its scopes. */
 export type ToolContext = { project: Project; workspaceSlug: string };
+
+/** A metric's page in the console, for an answer to link to. */
+export const metricUrl = (ctx: ToolContext, envSlug: string, metric: string) =>
+  `${env.PUBLIC_ORIGIN}/w/${ctx.workspaceSlug}/p/${ctx.project.slug}/metrics?${new URLSearchParams({ env: envSlug, metric })}`;
 
 /** The environment's slug and name, or a tool error that lists the ones there are. */
 export async function environmentNamed(p: Project, slug: string): Promise<Environment> {
