@@ -5,14 +5,29 @@ import {
   DEFAULT_AGENT_RULE,
   type MetricDetail,
   type MetricList,
+  type MetricSql,
   RUNNER_PROTOCOL_CURRENT,
 } from "@starfield/contracts";
-import { and, desc, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
-import { getSystemDb, schema } from "../db";
+import { currentWorkspaceId, getSystemDb, schema } from "../db";
+import { metricCompilerInstalled, stopMetricCompiler } from "../lib/metricCompiler";
 import { setOutboundForTests } from "../lib/outbound";
+
+/** The workspace whose transaction was open at each compile: none may be, it holds a connection. */
+const compiledInside: (string | null)[] = [];
+vi.mock("../lib/metricCompiler", async (original) => {
+  const real = await original<typeof import("../lib/metricCompiler")>();
+  return {
+    ...real,
+    compileMetric: (o: Parameters<typeof real.compileMetric>[0]) => {
+      compiledInside.push(currentWorkspaceId());
+      return real.compileMetric(o);
+    },
+  };
+});
 
 /**
  * Metrics against TEST_DATABASE_URL, in a workspace of their own. The example project's manifest
@@ -707,7 +722,7 @@ describe("API tokens and the MCP server", () => {
     );
     expect((await mcp({ jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
     const listed = (await rpc("tools/list")).result as { tools: { name: string }[] };
-    expect(listed.tools.map((t) => t.name)).toEqual(["list_metrics", "read_metric"]);
+    expect(listed.tools.map((t) => t.name)).toEqual(["list_metrics", "read_metric", "metric_sql"]);
 
     const page = (await (await call(`${base}/metrics?env=prod`)).json()) as MetricList;
     const listMetrics = (await tool("list_metrics"))?.structuredContent as {
@@ -1004,6 +1019,244 @@ describe("API tokens and the MCP server", () => {
     expect((await set(DEFAULT_AGENT_RULE)).status).toBe(200);
   });
 
+  it("compiles a metric to SQL with the health of every table it reads", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    // Needs `uv sync` in metric-compiler; CI installs it, so there a missing compiler is a failure.
+    if (!metricCompilerInstalled() && !process.env.CI) return ctx.skip();
+    const db = getSystemDb();
+    const ask = async (args: Record<string, unknown>) => tool("metric_sql", args);
+    const sqlOf = async (args: Record<string, unknown>) => {
+      const a = await ask(args);
+      expect(a?.isError, JSON.stringify(a?.structuredContent)).toBe(false);
+      return a?.structuredContent as unknown as MetricSql;
+    };
+    const errorOf = async (args: Record<string, unknown>) => {
+      const a = await ask(args);
+      expect(a?.isError).toBe(true);
+      return String(a?.structuredContent?.error);
+    };
+    const questions = (limit: number) =>
+      db
+        .select()
+        .from(schema.agentQuestions)
+        .where(eq(schema.agentQuestions.workspaceId, ids.workspace))
+        .orderBy(desc(schema.agentQuestions.createdAt), schema.agentQuestions.metric)
+        .limit(limit);
+
+    // No run stored a semantic manifest; then one does, but it is still going.
+    expect(await errorOf({ metrics: ["gross_sales"] })).toMatch(/^No finished run in Production/);
+    const defines = await heldRun(90);
+    // As in run 2: orders is built and fails a test, and customers is skipped.
+    const results = await defines(
+      "/results",
+      JSON.stringify({
+        step: 1,
+        nodes: [
+          ...MODELS.filter((m) => m !== "customers").map((m) => result("model", m, "success")),
+          result("test", "not_null_orders_amount", "fail", 214),
+          result("model", "customers", "skipped"),
+        ],
+      }),
+    );
+    expect(results.status).toBe(200);
+    /** The project's manifest, with its tables in another schema than the fixture's. */
+    const manifestIn = (where: string) =>
+      fixture.replace(/\\"acme\\"\.\\"main\\"\.\\"(\w+)\\"/g, `${where}.$1`);
+    expect((await defines("/artifacts/manifest.json", manifestIn("analytics.marts"))).status).toBe(
+      200,
+    );
+    const stored = await defines(
+      "/artifacts/semantic_manifest.json",
+      readFileSync(
+        resolve(__dirname, "../../metric-compiler/tests/semantic_manifest.json"),
+        "utf8",
+      ),
+    );
+    expect(stored.status).toBe(200);
+    expect(await errorOf({ metrics: ["gross_sales"] })).toMatch(/^No finished run in Production/);
+    await db
+      .update(schema.runs)
+      .set({ status: "succeeded" })
+      .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, 90)));
+
+    const monthly = await sqlOf({ metrics: ["gross_sales"], grain: "month", start: "2026-01-10" });
+    expect(monthly.sql).toContain("FROM analytics.marts.orders");
+    expect(monthly.warehouse).toBe("Postgres");
+    expect(monthly.definedIn?.number).toBe(90);
+    expect(monthly.dimensions).toEqual(["metric_time__month"]);
+    expect(monthly.dates).toEqual({ start: "2026-01-01", end: null });
+    expect(monthly.instructions).toContain("not the dates you asked for");
+    expect(monthly.metrics[0]?.health.state).toBe("failed_test");
+    expect(monthly.unchecked).toEqual([]);
+    const [logged] = await questions(1);
+    expect(logged).toEqual(
+      expect.objectContaining({
+        tool: "metric_sql",
+        metric: "gross_sales",
+        outcome: "failed_test",
+        warned: true,
+        sql: monthly.sql,
+      }),
+    );
+
+    // Split by a customer's dimension, the same metric also reads customers, which is out of date.
+    const joined = await sqlOf({
+      metrics: ["gross_sales"],
+      dimensions: ["customer__first_order__month"],
+    });
+    expect(joined.sql).toContain("analytics.marts.customers");
+    expect(joined.metrics[0]?.health).toEqual(
+      expect.objectContaining({
+        state: "old_data",
+        // Why customers was skipped: the test on the model it reads.
+        reason: "not_null_orders_amount failed on 214 rows.",
+        trueUpTo: expect.objectContaining({ number: expect.any(Number) }),
+      }),
+    );
+    expect(joined.metrics[0]?.health.guidance).toMatch(/^Do not present this as current/);
+
+    // Two metrics: one statement, each with its own health, one audit line and two questions.
+    const two = await sqlOf({ metrics: ["gross_sales", "new_customers"], grain: "month" });
+    expect(two.metrics.map((m) => [m.name, m.health.state])).toEqual([
+      ["gross_sales", "failed_test"],
+      ["new_customers", "old_data"],
+    ]);
+    expect((await questions(2)).map((q) => [q.metric, q.outcome])).toEqual([
+      ["gross_sales", "failed_test"],
+      ["new_customers", "old_data"],
+    ]);
+    const [line] = await db
+      .select({ text: schema.auditEvents.text })
+      .from(schema.auditEvents)
+      .where(eq(schema.auditEvents.workspaceId, ids.workspace))
+      .orderBy(desc(schema.auditEvents.createdAt))
+      .limit(1);
+    expect(line?.text).toBe(
+      "metric_sql gross_sales, new_customers in Production: failed_test; old_data",
+    );
+
+    // Which model a table is comes from the same run as the SQL. A later run that is still going
+    // has moved customers to another schema: the answer stays what it was. Once it has renamed the
+    // model, what the old one was built from is gone, so there is no SQL that reads it.
+    const byCustomer = { metrics: ["gross_sales"], dimensions: ["customer__first_order__month"] };
+    const going = await heldRun(91);
+    const moved = await going("/artifacts/manifest.json", manifestIn("analytics.gold"));
+    expect(moved.status).toBe(200);
+    const during = await sqlOf(byCustomer);
+    expect(during.sql).toBe(joined.sql);
+    expect(during.metrics[0]?.health).toEqual(joined.metrics[0]?.health);
+    expect(during.unchecked).toEqual([]);
+    const rename = (from: string, to: string) =>
+      db
+        .update(schema.models)
+        .set({ name: to, uniqueId: `model.acme_analytics.${to}` })
+        .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, from)));
+    await rename("customers", "dim_customers");
+    expect(await errorOf(byCustomer)).toContain(
+      "The project no longer has customers, which run #90",
+    );
+    expect((await sqlOf({ metrics: ["gross_sales"] })).sql).toContain("analytics.marts.orders");
+    await rename("dim_customers", "customers");
+
+    // A table the run's manifest does not know is named, and with no table list there is no SQL.
+    const ofRun = and(
+      eq(schema.artifacts.workspaceId, ids.workspace),
+      eq(schema.artifacts.name, "manifest.json"),
+      inArray(
+        schema.artifacts.runId,
+        db
+          .select({ id: schema.runs.id })
+          .from(schema.runs)
+          .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, 90))),
+      ),
+    );
+    const [listed] = await db
+      .select({ tables: schema.artifacts.tables })
+      .from(schema.artifacts)
+      .where(ofRun);
+    expect(listed?.tables).toEqual({
+      "analytics.marts.customers": "model.acme_analytics.customers",
+      "analytics.marts.orders": "model.acme_analytics.orders",
+    });
+    const setTables = (tables: Record<string, string> | null) =>
+      db.update(schema.artifacts).set({ tables }).where(ofRun);
+    await setTables({ "analytics.marts.orders": "model.acme_analytics.orders" });
+    const unknown = await sqlOf(byCustomer);
+    expect(unknown.unchecked).toEqual(["analytics.marts.customers"]);
+    expect(unknown.instructions).toContain("no build of analytics.marts.customers on record");
+    await setTables(null);
+    expect(await errorOf(byCustomer)).toContain("could not read the manifest of run #90");
+    await setTables(listed?.tables ?? null);
+
+    // Held back: by its own state, and by that of a table it joins.
+    const broken = await sqlOf({ metrics: ["gross_sales"], environment: "staging" });
+    expect(broken).toEqual(expect.objectContaining({ sql: null, definedIn: null }));
+    expect(broken.metrics[0]?.heldBack).toBe(true);
+    const set = (agentRule: Record<string, string>) =>
+      settings({ action: "set_agent_rule", agentRule });
+    expect((await set({ ...DEFAULT_AGENT_RULE, old_data: "hold" })).status).toBe(200);
+    const heldJoin = await sqlOf({
+      metrics: ["gross_sales"],
+      dimensions: ["customer__first_order__month"],
+    });
+    expect(heldJoin.sql).toBeNull();
+    expect(JSON.stringify(heldJoin)).not.toContain("SELECT");
+    expect((await questions(1))[0]).toEqual(
+      expect.objectContaining({ held: true, outcome: "old_data", sql: null }),
+    );
+    expect((await sqlOf({ metrics: ["gross_sales"] })).sql).toContain("SELECT");
+    expect((await set(DEFAULT_AGENT_RULE)).status).toBe(200);
+
+    // What cannot be compiled says what to change. A misspelt argument is refused, not ignored.
+    expect(await errorOf({ metrics: ["gross_sales"], dimensions: ["region"] })).toContain(
+      "order__status",
+    );
+    expect(await errorOf({ metrics: ["revenue"] })).toContain('No metric named "revenue"');
+    const misspelt = await rpc("tools/call", {
+      name: "metric_sql",
+      arguments: { metrics: ["gross_sales"], filter: "status = 'x'" },
+    });
+    expect(misspelt.error).toEqual(
+      expect.objectContaining({ code: -32602, message: expect.stringContaining("filter") }),
+    );
+    const contributes = (value: boolean) =>
+      db
+        .update(schema.environments)
+        .set({ contributesToLineage: value })
+        .where(eq(schema.environments.id, ids.prod));
+    await contributes(false);
+    expect(await errorOf({ metrics: ["gross_sales"] })).toContain("builds branches");
+    await contributes(true);
+
+    // The compiler is replaced when it is gone.
+    await stopMetricCompiler();
+    expect((await sqlOf({ metrics: ["gross_sales"] })).sql).toContain("SUM(amount)");
+
+    expect(compiledInside.length).toBeGreaterThan(5);
+    expect(new Set(compiledInside)).toEqual(new Set([null]));
+
+    // The same over plain HTTP, logged as such.
+    const post = (body: unknown, bearer = token) =>
+      app.request("/api/metrics/sql", {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+      });
+    const http = await post({ metrics: ["gross_sales"] });
+    expect(http.status).toBe(200);
+    expect(await http.json()).toEqual(await sqlOf({ metrics: ["gross_sales"] }));
+    expect((await post({ metrics: ["gross_sales"] }, "sfp_nope")).status).toBe(401);
+    expect((await post({ metrics: ["revenue"] })).status).toBe(422);
+    expect((await post({ metrics: [] })).status).toBe(400);
+    const sources = await db
+      .select({ source: schema.auditEvents.source, text: schema.auditEvents.text })
+      .from(schema.auditEvents)
+      .where(eq(schema.auditEvents.workspaceId, ids.workspace))
+      .orderBy(desc(schema.auditEvents.createdAt))
+      .limit(2);
+    expect(sources.map((e) => e.source)).toEqual(["API", "API"]);
+  });
+
   it("gives a token with models:read and runs:read the model and run tools", async (ctx) => {
     if (!reachable) return ctx.skip();
     expect(
@@ -1048,6 +1301,7 @@ describe("API tokens and the MCP server", () => {
     expect(tools.tools.map((t) => t.name)).toEqual([
       "list_metrics",
       "read_metric",
+      "metric_sql",
       "search_models",
       "read_model",
       "lineage",
@@ -1057,11 +1311,11 @@ describe("API tokens and the MCP server", () => {
     const init = (await rpcAs(wide, "initialize", { protocolVersion: "2025-06-18" })).result;
     expect(init.instructions).toMatch(/follow its model upstream with lineage/);
 
-    // The metrics-only token sees two tools, and is told why it cannot call the others.
+    // The metrics-only token sees three tools, and is told why it cannot call the others.
     const narrow = (await rpcAs(token, "tools/list")).result as unknown as {
       tools: { name: string }[];
     };
-    expect(narrow.tools).toHaveLength(2);
+    expect(narrow.tools).toHaveLength(3);
     const refused = await use("search_models", {}, token);
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.structuredContent)).toContain("models:read");

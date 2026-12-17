@@ -4,14 +4,15 @@ import {
   isHeldBack,
   MCP_PATH,
   type MetricHealth,
+  MetricSqlRequest,
   tokenScopes,
 } from "@starfield/contracts";
-import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getDb, schema } from "../db";
+import { withTenant } from "../db";
 import { env } from "../env";
+import { recordAgentCall } from "../lib/agentLog";
 import { readAgentRule } from "../lib/agentReads";
 import {
   type Answer,
@@ -23,9 +24,11 @@ import {
   SCOPED_TOOLS,
   scopeOfTool,
   ToolError,
+  metricUrl as urlOf,
 } from "../lib/agentTools";
 import { type Refusal, requireApiToken, type TokenVars } from "../lib/apiTokens";
 import { readMetricDetail, readMetricList } from "../lib/metricReads";
+import { askMetricSql } from "../lib/metricSql";
 import { defineRoute, newRouter } from "../lib/openapi";
 
 /**
@@ -52,6 +55,7 @@ Prefer a metric here over writing your own SQL for the same number. Every metric
 - old_data: a build behind it failed, so it is only true up to an earlier build. Never present it as today's figure; say which build it is true up to.
 - broken: it has no trustworthy build. Do not use it; say why.
 Each metric's \`guidance\` says this in one sentence for its own state.
+To get a figure, call metric_sql and run the SQL it returns, unchanged, with your own access to the project's warehouse. starfield writes the SQL from the agreed definition; it does not run it. Without access to the warehouse, give your user the SQL and the health, and no figure.
 A metric marked heldBack is one this project does not share while it is in that state: you get its name, state and reason only. Do not give a figure for it; tell your user why.`;
 
 const withGuidance = (h: MetricHealth) => ({ ...h, guidance: agentGuidance(h) });
@@ -70,6 +74,8 @@ const environmentArg = {
   description:
     "Environment slug, such as prod or staging. Defaults to prod (production). Health differs per environment.",
 };
+
+const { $schema: _, ...metricSqlInput } = z.toJSONSchema(MetricSqlRequest, { io: "input" });
 
 const TOOLS = [
   {
@@ -95,7 +101,15 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
-] as const;
+  {
+    name: "metric_sql",
+    title: "Get a metric's SQL",
+    description:
+      "The SQL that computes one or more metrics from their agreed definitions, in the dialect of the project's warehouse, split by time and dimensions and filtered as you ask, with each metric's health. starfield does not run it: run it yourself, unchanged, and give the health with the number. A metric the project holds back gets no SQL.",
+    inputSchema: metricSqlInput,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+];
 
 const ListArgs = z.object({ environment: z.string().min(1).default("prod") });
 const ReadArgs = ListArgs.extend({ name: z.string().min(1) });
@@ -126,59 +140,33 @@ const toolResult = (value: unknown, isError = false) => ({
 
 type TokenContext = Context<{ Variables: TokenVars }>;
 
-/** The audit row and the agent question for one tool call, in the request's transaction. */
-async function record(c: TokenContext, tool: string, text: string, asked: Asked) {
-  const token = c.get("token");
-  const p = c.get("project");
-  const db = getDb();
-  // Hold the token for the rest of this request so a revoke waits and then nulls the question's
-  // token_id (on delete set null). A revoke that committed first leaves no row: record it with
-  // no token rather than failing the foreign key.
-  const [held] = await db
-    .select({ id: schema.apiTokens.id })
-    .from(schema.apiTokens)
-    .where(
-      and(eq(schema.apiTokens.workspaceId, token.workspaceId), eq(schema.apiTokens.id, token.id)),
-    )
-    .for("key share");
-  await db.insert(schema.auditEvents).values({
-    workspaceId: token.workspaceId,
-    actorLabel: `API token ${token.name}`,
-    tag: "AGENT",
-    text,
-    projectSlug: p.slug,
-    source: "MCP",
-  });
-  await db.insert(schema.agentQuestions).values({
-    workspaceId: token.workspaceId,
-    projectId: p.id,
-    tokenId: held?.id ?? null,
-    agentName: token.name,
-    tool,
-    metric: asked.metric ?? null,
-    subject: asked.subject ?? null,
-    environmentSlug: asked.environment?.slug ?? null,
-    environmentName: asked.environment?.name ?? null,
-    outcome: asked.outcome,
-    warned: asked.warned ?? false,
-    held: asked.held ?? false,
-    detail: asked.detail ?? null,
-  });
-}
+const record = (c: TokenContext, tool: string, text: string, asked: Asked | Asked[]) =>
+  recordAgentCall({ token: c.get("token"), project: c.get("project") }, "MCP", tool, text, asked);
 
 const environmentNamed = (c: TokenContext, slug: string) => environmentOf(c.get("project"), slug);
 
-async function callTool(c: TokenContext, name: string, args: unknown): Promise<Answer> {
+const contextOf = (c: TokenContext) => ({
+  project: c.get("project"),
+  workspaceSlug: c.get("workspace").slug,
+});
+
+/** A tool reads in one tenant transaction. `metric_sql` opens its own, around its compiling. */
+const callTool = (c: TokenContext, name: string, args: unknown): Promise<Answer> =>
+  name === "metric_sql"
+    ? askMetricSql(contextOf(c), args)
+    : withTenant(c.get("workspace").id, () => readTool(c, name, args));
+
+async function readTool(c: TokenContext, name: string, args: unknown): Promise<Answer> {
   const p = c.get("project");
+  const ctx = contextOf(c);
   const needs = scopeOfTool(name);
   if (needs) {
     if (!tokenScopes(c.get("token").scope).includes(needs))
       throw new ToolError(missingScope(name, needs));
-    return callScopedTool({ project: p, workspaceSlug: c.get("workspace").slug }, name, args);
+    return callScopedTool(ctx, name, args);
   }
   const scope = { workspaceId: p.workspaceId, projectId: p.id };
-  const metricUrl = (envSlug: string, metric: string) =>
-    `${env.PUBLIC_ORIGIN}/w/${c.get("workspace").slug}/p/${p.slug}/metrics?${new URLSearchParams({ env: envSlug, metric })}`;
+  const metricUrl = (envSlug: string, metric: string) => urlOf(ctx, envSlug, metric);
   switch (name) {
     case "list_metrics": {
       const a = ListArgs.parse(args ?? {});

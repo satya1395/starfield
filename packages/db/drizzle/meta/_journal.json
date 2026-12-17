@@ -232,6 +232,13 @@
       "when": 1797482111929,
       "tag": "0032_agent_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797488530327,
+      "tag": "0033_metric_sql",
+      "breakpoints": true
     }
   ]
 }

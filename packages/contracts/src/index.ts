@@ -1127,6 +1127,111 @@ export const MetricDetail = MetricSummary.extend({
 });
 export type MetricDetail = z.infer<typeof MetricDetail>;
 
+/**
+ * What `metric_sql` takes: a metric by name, how to group it, and which days and rows to count.
+ * Filters are fields, never SQL text, because an agent is told to run the SQL it gets as it is.
+ * Strict at every level: an argument that is ignored would give a wrong number with no sign of it.
+ */
+const metricField = z.string().min(1).max(200);
+const metricFilterValue = z.union([z.string().max(1000), z.number(), z.boolean()]);
+export const METRIC_FILTER_OPERATORS = [
+  "=",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "in",
+  "not in",
+  "is null",
+  "is not null",
+] as const;
+export const MetricSqlRequest = z
+  .strictObject({
+    metrics: z
+      .array(metricField)
+      .min(1)
+      .max(10)
+      .describe("Metric names, as list_metrics gives them. Several come back as columns."),
+    grain: z
+      .enum(["day", "week", "month", "quarter", "year"])
+      .optional()
+      .describe("One row per day, week, month and so on. Leave it out for one total."),
+    dimensions: z
+      .array(metricField)
+      .max(10)
+      .default([])
+      .describe(
+        "What to split by, such as order__status, or status when only one dimension has that name. A time dimension takes a grain: customer__first_order__month. A wrong name is answered with the ones there are.",
+      ),
+    start: z.iso.date().optional().describe("First day to count, YYYY-MM-DD."),
+    end: z.iso
+      .date()
+      .optional()
+      .describe("Last day to count, included. With a grain, dates widen to whole periods."),
+    filters: z
+      .array(
+        z.strictObject({
+          dimension: metricField,
+          operator: z.enum(METRIC_FILTER_OPERATORS),
+          value: z
+            .union([metricFilterValue, z.array(metricFilterValue).max(200)])
+            .optional()
+            .describe("A list for in and not in; leave it out for is null and is not null."),
+        }),
+      )
+      .max(20)
+      .default([])
+      .describe("Conditions on dimensions. Every one must hold."),
+    order: z
+      .array(metricField)
+      .max(10)
+      .default([])
+      .describe("Metrics or dimensions of this request to sort by; -name sorts downwards."),
+    limit: z.number().int().min(1).max(100_000).optional().describe("The most rows to return."),
+    environment: z
+      .string()
+      .min(1)
+      .default("prod")
+      .describe("Environment slug, such as prod or staging. Defaults to prod (production)."),
+  })
+  .refine((r) => !r.start || !r.end || r.start <= r.end, {
+    path: ["end"],
+    message: "is before start",
+  });
+export type MetricSqlRequest = z.infer<typeof MetricSqlRequest>;
+
+/** The SQL for one request, with the health of every metric in it. starfield has not run it. */
+export const MetricSql = z.object({
+  project: z.string(),
+  environment: z.object({ slug: z.string(), name: z.string() }),
+  metrics: z.array(
+    z.object({
+      name: z.string(),
+      label: z.string(),
+      /** Kept from agents by the project's rule. One such metric leaves the request with no SQL. */
+      heldBack: z.boolean(),
+      /** Of every table this request reads for the metric, joined dimensions included. */
+      health: MetricHealth.extend({ guidance: z.string() }),
+      url: z.string(),
+    }),
+  ),
+  /** Null when a metric is held back. */
+  sql: z.string().nullable(),
+  /** Whose SQL it is: Snowflake, BigQuery and so on. */
+  warehouse: z.string(),
+  /** The columns it is split by, under their full names. */
+  dimensions: z.array(z.string()),
+  /** The days it counts, after widening to whole periods; null where the request set no end. */
+  dates: z.object({ start: z.string().nullable(), end: z.string().nullable() }),
+  /** The run whose metric definitions it was written from. */
+  definedIn: z.object({ id: z.string(), number: z.number().int() }).nullable(),
+  /** Tables it reads that no build here reported on, so no health above covers them. */
+  unchecked: z.array(z.string()),
+  instructions: z.string(),
+});
+export type MetricSql = z.infer<typeof MetricSql>;
+
 // ---------------------------------------------------------------------------
 // Jobs
 // ---------------------------------------------------------------------------

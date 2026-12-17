@@ -20,6 +20,9 @@ parsing (`safeParse`, a `.catch()` fallback, a bespoke error message) rather tha
   `process.env` once per module registry and an earlier file in the worker may already have loaded
   it. The full suite runs together in CI, so this is enforced by CI.
 - After adding or moving a route, run `pnpm docs:gen` from the root.
+- `metric-compiler/` is a Python project of its own (MetricFlow, for `metric_sql`): `uv sync` in it
+  once, `uv run pytest -q` after a change. The API's test that compiles a metric skips without it,
+  except in CI. Never pass text from a request into its SQL: `literal()` writes every value.
 
 ## Tenancy (read before writing a query)
 

@@ -105,3 +105,12 @@ export function artifactStore(): ArtifactStore {
 
 export const artifactKey = (workspace: string, runId: string, name: string) =>
   `${workspace}/${runId}/${name}`;
+
+/** A stored artifact as text, or null when the store does not have it. */
+export async function artifactText(key: string): Promise<string | null> {
+  const body = await artifactStore().get(key);
+  if (!body) return null;
+  const chunks: Buffer[] = [];
+  for await (const chunk of body) chunks.push(Buffer.from(chunk as Uint8Array));
+  return Buffer.concat(chunks).toString("utf8");
+}

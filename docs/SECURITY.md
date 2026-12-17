@@ -325,7 +325,7 @@ session cookie.
 - **Checked on every request.** The hash is looked up on the owner pool, the one read that finds
   the tenant. An unknown, expired or revoked token is refused with 401, and a token of another scope or for
   an archived project with 403. Within the MCP server, a tool outside the token's scopes is not listed and is
-  answered with the scope it needs. Everything after that runs in `withTenant` for the token's workspace, so RLS
+  answered with the scope it needs. Every read and write after that runs in `withTenant` for the token's workspace, so RLS
   fences it like a browser request. The token's project is the only one it can read.
 - **Revoking deletes the row**, so the next request fails; there is no cache.
 - **A token is not a user.** It has no membership or role behind it. A user removed from the
@@ -333,6 +333,15 @@ session cookie.
 - **Every MCP tool call is audited** in the workspace's audit log: the token's name, the tool, the
   metric and environment, and the health the answer carried. Creating and revoking tokens are
   audited too.
+- **A metric's SQL is written by starfield and run by the agent** (`metric_sql`), so a token never
+  reaches the warehouse. The request holds no SQL: filter values are quoted for the warehouse, and
+  names must be ones the project defines. The SQL given out is stored with the question.
+- **The compiler is a separate process** (`apps/api/metric-compiler`), because it parses projects'
+  files and agents' requests with a large library. It gets an empty environment and, in the image,
+  its own system user, so it can read neither the API's secrets nor its memory; `doas` lets the API
+  start that one command and nothing else. It may use 768 MB, write no files and start no processes.
+  It is not cut off from the network, and one process serves every workspace, so it holds the metric
+  definitions and table names of the projects asked about most recently.
 - **Browsers on other sites are refused.** A request whose `Origin` is not the console's origin
   gets 403, so a page cannot drive the server with a token it got hold of. MCP clients send no
   `Origin`.

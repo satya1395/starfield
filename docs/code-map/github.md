@@ -121,19 +121,19 @@ wizard sent, and a `repositories` row.
    `repositories.deliveries` (last 20). The response is 202 with the created run numbers.
 8. **Environment and schema.** Jobs pick the environment.
    [`assertTriggerEnvironment`](../../apps/api/src/routes/jobs.ts#L275) allows `pr` jobs only on the `ci` environment
-   and keeps every other trigger off it. At claim, [`buildSpec`](../../apps/api/src/routes/runner.ts#L415) replaces
+   and keeps every other trigger off it. At claim, [`buildSpec`](../../apps/api/src/routes/runner.ts#L425) replaces
    `{number}` in the environment's schema with `run.prNumber ?? run.number`. The wizard defaults the CI schema to
    `pr_{number}`, and [`ciSchemaFor`](../../apps/api/src/routes/workspaceAdmin.ts#L295) appends `_<project>` when
    another CI environment on the same connection already uses that schema. More on runs in [runs.md](runs.md); job
    triggers are in [jobs-scheduling-alerts.md](jobs-scheduling-alerts.md).
-9. **Clone.** [`buildSpec`](../../apps/api/src/routes/runner.ts#L415) refuses a project with `github_disconnected_at`.
+9. **Clone.** [`buildSpec`](../../apps/api/src/routes/runner.ts#L425) refuses a project with `github_disconnected_at`.
    It mints [`cloneToken`](../../apps/api/src/lib/github.ts#L223) (one repository, `contents: read`) when
    `installation_id` is set; a failure throws a 400 that the claim loop turns into
-   [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L377). `repo.sha` is sent only for `ci`/`merge` runs with
-   a 40-hex SHA. The runner's [`prepare_workspace`](../../apps/runner/starfield_runner/executor.py#L186) prefers
+   [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L387). `repo.sha` is sent only for `ci`/`merge` runs with
+   a 40-hex SHA. The runner's [`prepare_workspace`](../../apps/runner/starfield_runner/executor.py#L188) prefers
    `repo.token` over `GITHUB_TOKEN`, puts it in the URL as `x-access-token`, runs a shallow clone of `repo_branch` and
    then `git fetch`/`checkout` of the SHA, and filters output through
-   [`redact_secrets`](../../apps/runner/starfield_runner/executor.py#L85).
+   [`redact_secrets`](../../apps/runner/starfield_runner/executor.py#L87).
 
 ### Check runs
 
@@ -153,7 +153,7 @@ repository, `checks: write`.
    `cancelled`→cancelled, anything else→failure). `couldNotStart` forces `action_required`. It is called from:
    - [`POST /api/runner/runs/:id/finish`](../../apps/api/src/routes/runner.ts#L783), with the runner's status and
      summary;
-   - [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L377), with `couldNotStart`, both from the claim loop
+   - [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L387), with `couldNotStart`, both from the claim loop
      (bad spec, disconnected repository, token mint) and from the scheduler's launch give-up in
      [`launchForQueued`](../../apps/api/src/scheduler/index.ts#L276);
    - [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L166), as `failed`, so the conclusion is `failure`, not
@@ -163,7 +163,7 @@ repository, `checks: write`.
 
 | Where | What | Written by |
 |---|---|---|
-| [`github_installations`](../../packages/db/src/schema.ts#L929) | PK `installation_id` (GitHub's id, so one workspace per installation); `workspace_id`, `account_login`, `account_type`, `repository_selection`, `repository_count`, `suspended_at`, `connected_by` | setup callback (insert/upsert, deletes the workspace's other rows); `installation` webhook (patch; `deleted` removes it); `installation_repositories` (count) |
+| [`github_installations`](../../packages/db/src/schema.ts#L931) | PK `installation_id` (GitHub's id, so one workspace per installation); `workspace_id`, `account_login`, `account_type`, `repository_selection`, `repository_count`, `suspended_at`, `connected_by` | setup callback (insert/upsert, deletes the workspace's other rows); `installation` webhook (patch; `deleted` removes it); `installation_repositories` (count) |
 | [`projects`](../../packages/db/src/schema.ts#L194) `.installation_id`, `.github_disconnected_at` | the installation to mint clone and check tokens from; set when the repository left the installation | project create; setup re-link; `installation` `deleted` (nulls id, sets disconnected); `installation_repositories` removed/added |
 | `projects.repo_full_name`, `repo_branch`, `repo_subdirectory` | what webhooks match on and what the runner clones | wizard; Repository page ([`PUT …/repository/settings`](../../apps/api/src/routes/projectSettings.ts#L447)) |
 | [`runs`](../../packages/db/src/schema.ts#L343) `.kind`, `.git_sha`, `.pr_number`, `.check_run_id`, `.check_head_sha` | `ci`/`merge` run identity and the check to PATCH | `createRun`, `openCheck` |
@@ -216,7 +216,7 @@ No token, repository list or code is persisted. The run's clone token lives only
   `github.test.ts`.
 - **Drop the PR schema when a pull request closes**: handle `pull_request` `closed` in
   [`webhookRoutes`](../../apps/api/src/webhooks/github.ts#L225), find the project's `ci` environment and apply the same
-  `{number}` substitution as [`buildSpec`](../../apps/api/src/routes/runner.ts#L415). Warehouse DDL belongs to the
+  `{number}` substitution as [`buildSpec`](../../apps/api/src/routes/runner.ts#L425). Warehouse DDL belongs to the
   runner, so it needs a new run kind or command; see [runs.md](runs.md).
 - **Change a check's name, text or conclusion mapping**: [`conclusionOf`](../../apps/api/src/lib/checkRuns.ts#L18) and
   `completeCheck`, then update the assertions in the `check runs on pull requests` block of

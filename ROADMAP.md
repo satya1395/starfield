@@ -167,7 +167,7 @@ Throughout:
 - **An MCP server** at `/api/mcp` that authenticates with those tokens. Its tools:
   - `list_metrics`, `read_metric`: each metric's definition, its health, the build it is true up
     to and, when it is not healthy, why;
-  - `metric_sql`, once compiling a metric (below) ships;
+  - `metric_sql`: the SQL for a metric, with its health (below);
   - `search_models`, `read_model`, `lineage`;
   - `run_status`, `failing_tests`;
   - `open_pull_request`: proposes a change; a person merges.
@@ -186,8 +186,8 @@ Throughout:
 - **Every question is logged** in the audit log: which agent, which metric or query, and what
   health it was sent with.
 - Each agent reads the warehouse with the access its user gave it, so the warehouse's grants decide
-  what it may see.
-  An agent with no warehouse access still gets a metric's meaning, health and SQL, but no number.
+  what it may see. An agent with no warehouse access still gets a metric's meaning, health and
+  SQL, but no number.
 
 ### 9. Ask, for engineers
 

@@ -816,7 +816,7 @@ export const agentQuestions = pgTable(
     tokenId: uuid("token_id").references(() => apiTokens.id, { onDelete: "set null" }),
     agentName: text("agent_name").notNull(),
     tool: text("tool").notNull(),
-    /** read_metric's metric; null for list_metrics. */
+    /** The metric read_metric or metric_sql was asked for; null for list_metrics. */
     metric: text("metric"),
     /** What a model or run tool asked about: a model's name, a search, a run number. */
     subject: text("subject"),
@@ -831,6 +831,8 @@ export const agentQuestions = pgTable(
     held: boolean("held").notNull().default(false),
     /** list_metrics: "8 metrics, 6 not healthy"; an error's message. */
     detail: text("detail"),
+    /** metric_sql: the SQL the agent was given. */
+    sql: text("sql"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1017,6 +1019,11 @@ export const artifacts = pgTable(
     size: integer("size").notNull().default(0),
     storageKey: text("storage_key").notNull(),
     contentType: text("content_type").notNull().default("application/octet-stream"),
+    /**
+     * On a `manifest.json` that was parsed: the tables its metrics can read, by full name, with the
+     * `unique_id` of the model that builds each. Null on every other file.
+     */
+    tables: jsonb("tables").$type<Record<string, string>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("artifacts_run_name_idx").on(t.runId, t.name)],

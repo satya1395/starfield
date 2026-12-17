@@ -21,13 +21,13 @@ import { stream } from "hono/streaming";
 import { ZodError } from "zod";
 import { getDb, getSystemDb, schema, withTenant } from "../db";
 import { env } from "../env";
-import { artifactKey, artifactStore } from "../lib/artifacts";
+import { artifactKey, artifactStore, artifactText } from "../lib/artifacts";
 import { startCheck } from "../lib/checkRuns";
 import { finalizeRun } from "../lib/finalizeRun";
 import { cloneToken } from "../lib/github";
 import { badRequest, notFound, unauthorized, upgradeRequired } from "../lib/http";
 import { ingestManifest, type ParsedManifest, parseManifest } from "../lib/manifest";
-import { ingestMetrics, parseMetrics } from "../lib/metricLayer";
+import { ingestMetrics, parseMetrics, semanticTables } from "../lib/metricLayer";
 import { metric } from "../lib/metrics";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { waitsForPullRequest } from "../lib/runQueue";
@@ -255,12 +255,10 @@ async function storedJson(runId: string, name: string): Promise<unknown> {
     .where(and(eq(schema.artifacts.runId, runId), eq(schema.artifacts.name, name)))
     .limit(1);
   if (!row) return null;
-  const body = await artifactStore().get(row.storageKey);
-  if (!body) return null;
-  const chunks: Buffer[] = [];
-  for await (const chunk of body) chunks.push(Buffer.from(chunk as Uint8Array));
+  const text = await artifactText(row.storageKey);
+  if (text === null) return null;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(text);
   } catch {
     return null;
   }
@@ -308,6 +306,18 @@ async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
         if (metrics.upserted || metrics.removed)
           console.log(
             `[runner] run ${run.number}: ${metrics.upserted} metrics (${metrics.removed} removed)`,
+          );
+        // Kept with this run's file. The model rows follow the latest upload, which may be of a
+        // run that is still going, while `metric_sql` compiles from a finished one.
+        await getDb()
+          .update(schema.artifacts)
+          .set({ tables: semanticTables(manifest) })
+          .where(
+            and(
+              eq(schema.artifacts.workspaceId, run.workspaceId),
+              eq(schema.artifacts.runId, run.id),
+              eq(schema.artifacts.name, name),
+            ),
           );
       }
     });
@@ -1019,7 +1029,8 @@ export const runnerRoutes = router
         })
         .onConflictDoUpdate({
           target: [schema.artifacts.runId, schema.artifacts.name],
-          set: { size, storageKey: key },
+          // Of the file that was there before, until this one is parsed.
+          set: { size, storageKey: key, tables: null },
         });
       await db
         .update(schema.runs)

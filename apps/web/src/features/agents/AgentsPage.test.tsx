@@ -79,6 +79,8 @@ describe("AgentsPage", () => {
     expect(within(second as HTMLElement).getByText("Old data")).toBeInTheDocument();
     expect(screen.getByText("Failing tests")).toBeInTheDocument();
     expect(screen.getByText("No such metric")).toBeInTheDocument();
+    const sql = screen.getByText("SQL for").closest("tr") as HTMLElement;
+    expect(within(sql).getByText("average_order")).toBeInTheDocument();
   });
 
   it("opens an agent with the metrics it reads and their health now", async () => {

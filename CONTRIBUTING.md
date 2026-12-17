@@ -24,7 +24,8 @@ pnpm dev
 ## What a pull request needs
 
 - `pnpm verify` passes (lint, typecheck, tests, build). API tests need `TEST_DATABASE_URL`; the
-  value in `.env.example` points at the Docker Postgres.
+  value in `.env.example` points at the Docker Postgres. The test that compiles a metric skips until
+  you run `uv sync --directory apps/api/metric-compiler`.
 - A test for the behaviour you changed. For anything that touches workspace data, a test that a
   second workspace cannot see it.
 - `pnpm docs:gen` if you changed the schema, added or moved a route, or changed imports between

@@ -641,6 +641,7 @@ paused because their connections are samples.
 | `verify` | always | `pnpm install --frozen-lockfile`; migrates a test database — a throwaway Neon branch (`ci-<run>-<attempt>`) when `NEON_API_KEY` and `NEON_PROJECT_ID` are set, otherwise a Postgres 16 service container — then `pnpm lint`, `pnpm typecheck`, `pnpm test` with `TEST_DATABASE_URL`, deletes the branch; `pnpm build`; synthesizes dev, prod and dedicated |
 | `images` | push to `main`, after `verify`, when `DEPLOY_ENABLED` is `true` | assumes `AWS_ROLE_ARN` from the GitHub `dev` environment, builds `apps/api/Dockerfile` and `apps/runner/Dockerfile` for linux/amd64 (no provenance/SBOM, so the digest is the manifest), pushes `starfield/<name>:<sha>`, prints both digests and uploads them as `images-<sha>` (`images.json`: `{sha, api, runner}`), which `release.yml` reads |
 | `runner` | always | `pytest` in `apps/runner` on Python 3.12 |
+| `metric-compiler` | always | `pytest` in `apps/api/metric-compiler`, then builds the API image and compiles a metric in it, as the user the API starts it as (`tests/image.sh`) |
 
 CI needs no secrets to pass. With `NEON_API_KEY` and `NEON_PROJECT_ID` (a key scoped to the dev
 project) it tests on a Neon branch instead of the service container; `AWS_ROLE_ARN` is the
@@ -691,6 +692,9 @@ run.
   default) and `RUNNER_SECRETS_FILE` holds warehouse credentials, so nothing needs AWS. Stop it
   before `pnpm test`: the protocol test claims its own run.
 - API tests run only against `TEST_DATABASE_URL` and skip without one.
+- `uv sync --directory apps/api/metric-compiler` installs the metric compiler, which `metric_sql`
+  needs; without it an agent is told the SQL could not be written. `METRIC_COMPILER` is the command
+  that starts it; the API image sets it.
 - `pnpm cdk:synth` and the synth tests in `infra/cdk/test` need no AWS credentials.
 
 ## Observability

@@ -41,6 +41,10 @@ jobs:
           path: ~/.local/share/pnpm/store
           key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
+      # The API's tests compile metrics with the real compiler.
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --no-dev
+        working-directory: apps/api/metric-compiler
       - name: Create a Neon branch for this run
         if: env.HAS_NEON == 'true'
         id: branch
@@ -140,6 +144,11 @@ jobs:
         run: |
           uv export --frozen --all-extras --no-hashes --no-emit-project -q -o "$RUNNER_TEMP/runner-requirements.txt"
           uvx pip-audit -r "$RUNNER_TEMP/runner-requirements.txt" --progress-spinner off
+      - name: Audit the metric compiler's Python dependencies
+        working-directory: apps/api/metric-compiler
+        run: |
+          uv export --frozen --no-dev --no-hashes -q -o "$RUNNER_TEMP/compiler-requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/compiler-requirements.txt" --progress-spinner off
       - name: Review dependency changes
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@v4
@@ -265,11 +274,32 @@ jobs:
       - run: python -m pytest -q
         working-directory: apps/runner
 
+  # The metric compiler's own tests, then the API image it ships in: Alpine, where MetricFlow and
+  # the second system user are only ever exercised here before a release.
+  metric-compiler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --frozen pytest -q
+        working-directory: apps/api/metric-compiler
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          load: true
+          tags: starfield-api:ci
+          cache-from: type=gha,scope=api
+      - name: Compile a metric in the image, as the API starts it
+        run: apps/api/metric-compiler/tests/image.sh starfield-api:ci
+
   # One comment on the pull request with every check's outcome and the test counts, updated in
   # place on each push.
   report:
     if: always() && github.event_name == 'pull_request'
-    needs: [verify, scan, runner]
+    needs: [verify, scan, runner, metric-compiler]
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -281,7 +311,7 @@ jobs:
           script: |
             const needs = JSON.parse(process.env.RESULTS);
             const icon = (r) => ({ success: "✅", failure: "❌", cancelled: "⏹️", skipped: "➖" })[r] ?? r;
-            const label = { verify: "Lint, typecheck, tests, build", scan: "Secrets, dependency audit and review", runner: "Runner tests (pytest)" };
+            const label = { verify: "Lint, typecheck, tests, build", scan: "Secrets, dependency audit and review", runner: "Runner tests (pytest)", "metric-compiler": "Metric compiler, and the API image" };
             const rows = Object.entries(needs).map(([job, n]) => `| ${label[job] ?? job} | ${icon(n.result)} ${n.result} |`);
             const tests = needs.verify?.outputs?.tests?.trim();
             const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;

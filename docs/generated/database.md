@@ -273,6 +273,7 @@ erDiagram
 | warned | boolean |  | `false` |  |
 | held | boolean |  | `false` |  |
 | detail | text | null |  |  |
+| sql | text | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |
 
 ### alert_deliveries
@@ -343,6 +344,7 @@ Unique: api_tokens_hash_idx
 | size | integer |  | `0` |  |
 | storage_key | text |  |  |  |
 | content_type | text |  | `application/octet-stream` |  |
+| tables | jsonb | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |
 
 Unique: artifacts_run_name_idx

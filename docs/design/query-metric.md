@@ -1,6 +1,6 @@
 # Giving an agent a metric's number
 
-Status: agreed 2026-12-17. Not built yet.
+Status: agreed 2026-12-17. `metric_sql` is built; the SQL on a metric's page is next.
 
 An agent asks for a metric, for example gross sales by month. This decides what starfield gives it.
 
@@ -33,13 +33,23 @@ starfield takes the third, and adds the health of the data behind the number.
 
 ## What the agent gets
 
-A new MCP tool, `metric_sql`, with the same operation in the API. It needs the `metrics:read` scope.
+An MCP tool, `metric_sql`, and the same operation at `POST /api/metrics/sql`. Both take a project
+token with the `metrics:read` scope.
 
 - **Asks with**: one or more metrics; optionally dimensions to split by, a time grain, a date range,
-  a filter, an order and a limit; and an environment, production by default.
+  filters, an order and a limit; and an environment, production by default.
+- **A filter is a dimension, an operator and a value**, never SQL text. MetricFlow copies a filter's
+  text into the SQL as it is, so `'x'; drop table y` would have come back inside SQL that starfield
+  tells the agent to run. The compiler writes the condition and quotes the value for the warehouse.
+- **An argument it does not know is refused.** Ignoring a misspelt filter would give a wrong number
+  that looks right.
 - **Gets**:
   - the SQL, in the warehouse's dialect, with full table names for that environment;
-  - each metric's health, the build it is true up to and, when it is not healthy, why;
+  - each metric's health, the build it is true up to and, when it is not healthy, why. It covers
+    every table the SQL reads for that metric: splitting sales by a customer's region also reads
+    `customers`, so the answer is only as good as that table. A table no build reported on is named;
+  - the days it covers. MetricFlow widens a range to whole periods, so 10 to 20 January by month
+    counts all of January, and the answer says so;
   - the project's warning, if its rule for unhealthy metrics attaches one;
   - one instruction: run the SQL as it is, and give the health with the number.
 - **A held-back metric gets no SQL**, only its state and the reason, as `read_metric` does today.
@@ -54,13 +64,15 @@ With **MetricFlow**, dbt's own engine (Apache 2.0 since 0.209.0). Our own compil
 dbt on cumulative and conversion metrics, joins and offsets, and a number that differs from dbt's
 breaks the promise.
 
-- **It reads one file**, dbt's `semantic_manifest.json`. Runs start uploading it. A request compiles
-  against the latest one from a run that updates the environment's lineage.
+- **It reads one file**, dbt's `semantic_manifest.json`, which runs upload. A request compiles
+  against the one from the environment's newest finished run: while a run is going, its file can
+  describe columns it has not built. An environment that builds branches (CI) gets no SQL.
 - **It runs as a child process of the API**: a small Python program that reads a request and writes
   SQL. It has an empty environment and its own system user, so it holds no secret. It stays up
-  between requests, and the API kills and restarts it if a request takes over five seconds.
-- **No new service, queue or login.** The API image gains Python and about 25 MB of packages. That
-  image is Alpine, where this has not been tried yet.
+  between requests. A request that takes over five seconds (15 when it has a file to parse) ends it,
+  and the next request starts another.
+- **No new service, queue or login.** The API image gains Python and about 25 MB of packages. CI
+  builds that image and compiles a metric in it on every pull request.
 
 Tested on 2026-12-17 with MetricFlow 0.214.0, outside the API, with a client that refuses every
 warehouse call:
@@ -73,7 +85,8 @@ warehouse call:
 | Is the number right? | On DuckDB, all five ran. The total and the ratio matched SQL written by hand, on the example project's small data. The other warehouses' SQL was compiled but not run. |
 | How fast? | 0.8 s to start, then 1 to 7 ms a request, in about 60 MB of memory. |
 | A large project? | 200 semantic models and 600 metrics: 0.6 s to load, 4 ms a request, 96 MB. |
-| A hostile filter? | Refused: MetricFlow renders filters in Jinja's sandbox. |
+| Two models that define the same dimension on the same entity? | MetricFlow calls the name ambiguous and refuses it. The agent is told which names do work. |
+| A hostile filter? | Jinja in it is sandboxed, but its text reaches the SQL unchecked, so `metric_sql` takes no filter text. |
 
 ## What this gives up
 
@@ -100,10 +113,9 @@ Draft as metric compares two numbers, so it also runs inside an Ask session.
 
 ## Pull requests, in order
 
-1. **Runs upload `semantic_manifest.json`.**
-2. **`metric_sql`** over MCP and in the API: the compile process, the health and the rule, and the
-   question log.
-3. **The SQL on a metric's page** in the console, which milestone 7 lists.
+1. **`metric_sql`** over MCP and in the API: runs upload `semantic_manifest.json`, the compile
+   process, the health and the rule, and the question log.
+2. **The SQL on a metric's page** in the console, which milestone 7 lists.
 
 ## Considered and dropped
 
