@@ -118,7 +118,7 @@ sequenceDiagram
     | When does the trial end? | [`trialEnd`](../../apps/api/src/lib/plan.ts#L58) | `overrides.trialEndsAt`, then `workspaces.trial_ends_at`, then `created_at + 30d` |
     | May this workspace run at all? | [`assertCanRun`](../../apps/api/src/lib/plan.ts#L121) | `overrides.runsPaused` first, **on every plan**, refused with the same 402 and the [`RUNS_PAUSED`](../../apps/api/src/lib/plan.ts#L67) sentence |
 
-    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2368), never by the
+    The column is validated by [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2374), never by the
     database, and [`overridesOf`](../../apps/api/src/lib/plan.ts#L25) treats a row that does not parse as *no*
     overrides: a hand-written SQL typo must not be the thing that opens a limit. Nothing in the console reads or
     writes this column — it reaches the product only as the numbers `planOf` already returned.
@@ -141,7 +141,7 @@ sequenceDiagram
 16. **Agents: project API tokens and the MCP server.** An agent presents a project token instead of a cookie.
     - *Create and revoke.* Project admins use `create_token` and `revoke_token` in
       [`POST …/settings/actions`](../../apps/api/src/routes/projectSettings.ts#L688). Only a scope in
-      [`PROJECT_TOKEN_SCOPES`](../../packages/contracts/src/index.ts#L1954) (`metrics:read`, `models:read`, `runs:read`)
+      [`PROJECT_TOKEN_SCOPES`](../../packages/contracts/src/index.ts#L1960) (`metrics:read`, `models:read`, `runs:read`)
       and a lifetime in `TOKEN_EXPIRY_DAYS` are accepted. A token holds one or more scopes, stored space-separated in
       `api_tokens.scope`; `parseTokenScopes` always adds `metrics:read`, so every project token can reach the MCP server. [`mintApiToken`](../../apps/api/src/lib/apiTokens.ts#L24) returns
       `sfp_` plus 32 random bytes, once; the row keeps its SHA-256 (`api_tokens.hash`, unique index) and a prefix.
@@ -157,6 +157,12 @@ sequenceDiagram
       It opens no tenant scope for the route: the MCP server runs each tool in `withTenant(token's workspace)`,
       and `metric_sql` opens its own around its reads, so that no connection is held while it compiles.
       A token belongs to the project, not to a user: there is no membership or project role behind it.
+    - *Limit.* [`countCall`](../../apps/api/src/lib/agentLimit.ts#L31) runs before every MCP tool call and every
+      `POST /api/metrics/sql`. It counts on the token's row (`window_started_at`, `window_calls`) in one `UPDATE`, so the
+      number holds across API tasks and parallel calls. A window opens with the first call and lasts a minute. The limit
+      is `overrides.agentCallsPerMinute`, then `AGENT_CALLS_PER_MINUTE` (120), on every plan. Over it, MCP answers with a
+      tool error and HTTP with 429 and `Retry-After`; the first refusal of a window is recorded as an `error`
+      question and an audit row, the rest are not. `initialize` and `tools/list` do not count.
     - *MCP.* [`POST /api/mcp`](../../apps/api/src/routes/mcp.ts#L223) is under `/api/*` so CloudFront sends it to the
       API. It is stateless Streamable HTTP: one JSON-RPC message per POST, a JSON answer, 202 for a notification, and
       405 for GET (no event stream). It refuses a browser `Origin` other than the console's. Tools `list_metrics` and
@@ -168,7 +174,7 @@ sequenceDiagram
       `run_results`. Test results come from each environment's own runs (latest per test, 30 days), not the shared
       `tests` table, which only names a test's model; a test lists the metrics built on its model or downstream of it. They answer with names, states, counts, dbt's messages and links, never warehouse
       rows. `tools/list` and `initialize`'s instructions show only what the token's scopes allow, and a call outside
-      them is answered with the scope it needs. Every tool call writes an audit row at the
+      them is answered with the scope it needs. Every tool call within the limit writes an audit row at the
       `tools/call` boundary, failures included (unknown environment or metric, invalid arguments, unknown tool): tag
       `AGENT`, source `MCP`, actor `API token <name>`. The same call writes an `agent_questions` row (tool, metric,
       `subject` for a model or run tool, environment, the health or outcome it was told, whether it carried a warning; the token's name is copied so a
@@ -261,7 +267,7 @@ These handlers in [`onboardingRoutes`](../../apps/api/src/routes/onboarding.ts#L
 | [`memberships`](../../packages/db/src/schema.ts#L125) | RLS | `role` ([`workspace_role`](../../packages/db/src/schema.ts#L22): owner, admin, member, service), `identity`, `groups` jsonb, `deprovisioned_at`; unique per workspace+user |
 | [`project_grants`](../../packages/db/src/schema.ts#L241) | RLS | `role` ([`project_role`](../../packages/db/src/schema.ts#L23): admin, developer, viewer); exactly one of `user_id` / `group_name` |
 | [`invites`](../../packages/db/src/schema.ts#L846) | RLS | `token` (unique), `email`, `role` (plain text), `grants` jsonb, `expires_at`, `accepted_at`, `declined_at` |
-| [`usage_records`](../../packages/db/src/schema.ts#L1037) | RLS | billed minutes per run, unique on `run_id` |
+| [`usage_records`](../../packages/db/src/schema.ts#L1040) | RLS | billed minutes per run, unique on `run_id` |
 | `runs`, `connection_tests` | RLS | `runner_token_hash`, `runner_token_expires_at` |
 
 **Database roles.** The owner (`DATABASE_URL`) bypasses RLS and backs the system pool; `starfield_app`
@@ -286,15 +292,15 @@ test; enforcement is the middleware in `context.ts`, which re-implements the sam
 `requireOwner` check for the owner role, and routes pick the guard by hand. Changing a rule here changes nothing until
 the route's guard changes with it.
 
-**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2348): 30 days, 3 projects, 3 repositories, 4
+**Trial limits.** [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2354): 30 days, 3 projects, 3 repositories, 4
 non-CI environments, 100 compute minutes. `team` has no limits. A row with a null `trial_ends_at` ends 30 days after
 `created_at` ([`trialEnd`](../../apps/api/src/lib/plan.ts#L58)). Each of those numbers is a *default*: an operator may
 override it per workspace (step 13 above).
 
 **Overrides.** `workspaces.overrides` (nullable jsonb,
 [`0025_workspace_overrides.sql`](../../packages/db/drizzle/0025_workspace_overrides.sql#L9)) holds
-[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2368): the four limit names spelled exactly as in
-`TRIAL_LIMITS`, plus `trialEndsAt`, `plan`, `runsPaused`, `flags` and `note`. Null means "every default applies", which
+[`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2374): the four limit names spelled exactly as in
+`TRIAL_LIMITS`, plus `trialEndsAt`, `plan`, `runsPaused`, `agentCallsPerMinute`, `flags` and `note`. Null means "every default applies", which
 is what every row meant before the column existed. It is written only by `/api/staff/*` or by SQL, and it is covered by
 the `tenant` policy like the rest of the `workspaces` row.
 
@@ -346,10 +352,10 @@ the `tenant` policy like the rest of the `workspaces` row.
 - **Add or change a permission**: add the `Action` and its rule in
   [`authz.ts`](../../packages/contracts/src/authz.ts#L14) and its test, then enforce it with the matching middleware in
   [`context.ts`](../../apps/api/src/lib/context.ts#L99) on each route, since nothing calls `can()` at runtime.
-- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2348) and the
+- **Add a plan limit**: add the number to [`TRIAL_LIMITS`](../../packages/contracts/src/index.ts#L2354) and the
   `WorkspacePlan` contract, the count to [`planOf`](../../apps/api/src/lib/plan.ts#L75), an `assertCan…` that throws
   `planLimit`, and call it before the first write in the route; background callers must catch 402 like the scheduler.
-  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2368) and in
+  Give it the same name in [`WorkspaceOverrides`](../../packages/contracts/src/index.ts#L2374) and in
   [`limitsOf`](../../apps/api/src/lib/plan.ts#L44), so an operator can move it without a deploy; read `limitsOf(ws)`, never
   `TRIAL_LIMITS` directly.
 - **Add a staff route**: in [`staff.ts`](../../apps/api/src/routes/staff.ts#L1) with `guard: requireStaff` and
@@ -391,6 +397,8 @@ seeded); unset they skip, set but unreachable [`test-setup.ts`](../../apps/api/s
   revoked tokens and a foreign `Origin` are refused; the Agents reads count every call, failures included, keep a
   revoked agent's questions, and the audit log reads `TOKEN` and `AGENT` rows. A token with `models:read` and
   `runs:read` lists and calls the model and run tools; one without them sees three tools and is told the scope it needs.
+  The limit: a parallel burst gets exactly its number, one log line, HTTP shares it, another token is not affected, and
+  the next minute starts again.
   `metric_sql` compiles with the real compiler: health of joined tables, held-back metrics, refusals, and the HTTP route.
   The panel's SQL: the columns to split by, each reason there is none, who may read it, and that no transaction is open
   during a compile.

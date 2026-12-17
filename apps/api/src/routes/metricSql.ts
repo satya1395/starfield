@@ -1,5 +1,6 @@
 import { MetricSql } from "@starfield/contracts";
 import { z } from "zod";
+import { countCall } from "../lib/agentLimit";
 import { recordAgentCall } from "../lib/agentLog";
 import { ToolError } from "../lib/agentTools";
 import { requireApiToken, type TokenVars } from "../lib/apiTokens";
@@ -16,6 +17,11 @@ export const metricSqlRoutes = newRouter<TokenVars>().openapi(
     response: MetricSql,
   }),
   async (c) => {
+    const over = await countCall(c.var, "API", "metric_sql");
+    if (over)
+      return c.json({ message: over.message }, 429, {
+        "Retry-After": String(over.retryAfterSeconds),
+      });
     const by = { token: c.get("token"), project: c.get("project") };
     const record = (text: string, asked: Parameters<typeof recordAgentCall>[4]) =>
       recordAgentCall(by, "API", "metric_sql", text, asked);

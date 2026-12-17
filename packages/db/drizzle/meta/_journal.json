@@ -239,6 +239,13 @@
       "when": 1797488530327,
       "tag": "0033_metric_sql",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797490912539,
+      "tag": "0034_agent_limits",
+      "breakpoints": true
     }
   ]
 }

@@ -183,6 +183,8 @@ Throughout:
 - **An Agents page**: connect an agent with the copy-paste setup for Claude Code, Claude, ChatGPT,
   Cursor or any MCP client, see that it connected, and see each agent's owner, scope, questions and
   last use. The Metrics page shows how often agents asked for each metric.
+- **A limit on calls**: each agent may make 120 calls a minute, and one that goes over is told how
+  long to wait. An operator can change the number for a workspace.
 - **Every question is logged** in the audit log: which agent, which metric or query, and what
   health it was sent with.
 - Each agent reads the warehouse with the access its user gave it, so the warehouse's grants decide

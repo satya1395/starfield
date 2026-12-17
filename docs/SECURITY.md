@@ -330,9 +330,15 @@ session cookie.
 - **Revoking deletes the row**, so the next request fails; there is no cache.
 - **A token is not a user.** It has no membership or role behind it. A user removed from the
   workspace does not take the tokens they created with them; revoke them.
-- **Every MCP tool call is audited** in the workspace's audit log: the token's name, the tool, the
+- **Every tool call that is answered is audited** in the workspace's audit log: the token's name, the tool, the
   metric and environment, and the health the answer carried. Creating and revoking tokens are
   audited too.
+- **Each token may make 120 calls a minute**, over MCP and plain HTTP together, so an agent stuck in
+  a loop cannot keep the API and the compiler busy for everyone. Over that, a call does no work and
+  the agent is told how many seconds to wait: as a tool error over MCP, so its model reads it, and as
+  429 with `Retry-After` over HTTP. The count is on the token's row, so it holds across API tasks. The
+  log gets one line for each minute a token goes over, not one per refused call. An operator can
+  change the number for a workspace ([OPERATIONS.md](OPERATIONS.md#plans-and-per-workspace-overrides)).
 - **A metric's SQL is written by starfield and run by the agent** (`metric_sql`), so a token never
   reaches the warehouse. The request holds no SQL: filter values are quoted for the warehouse, and
   names must be ones the project defines. The SQL given out is stored with the question. Anyone who

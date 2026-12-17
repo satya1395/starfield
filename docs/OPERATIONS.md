@@ -477,6 +477,7 @@ next request.
 | `trialEndsAt` | ISO 8601 string | Overrides `trial_ends_at` |
 | `plan` | `trial` \| `paid` \| `internal` | Overrides `workspaces.plan`; only `trial` is limited |
 | `runsPaused` | bool | Every run path refuses with 402, on any plan |
+| `agentCallsPerMinute` | int, 1 or more | Calls each agent's token may make in a minute, on any plan; 120 if unset |
 | `flags` | `{ [name]: bool }` | Inert until some code reads one |
 | `note` | string | Why the operator did this |
 

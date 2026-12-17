@@ -1945,6 +1945,12 @@ export const ProjectSettingsTokensTab = z.object({
 export type ProjectSettingsTokensTab = z.infer<typeof ProjectSettingsTokensTab>;
 
 /**
+ * Tool calls one project token may make in a minute, unless the workspace's overrides say otherwise
+ * (`agentCallsPerMinute`). Well above an agent at work, well below one in a loop.
+ */
+export const AGENT_CALLS_PER_MINUTE = 120;
+
+/**
  * Scopes a project API token can be created with, all read through the MCP server:
  * - `metrics:read`: the project's metrics, their definitions and health. Every project token has it.
  * - `models:read`: models, their columns and tests, and the lineage between them.
@@ -2377,6 +2383,8 @@ export const WorkspaceOverrides = z.object({
   plan: z.enum(["trial", "paid", "internal"]).optional(),
   /** Support stop-switch: every run path refuses with the same 402 the trial uses. */
   runsPaused: z.boolean().optional(),
+  /** Calls each agent's token may make in a minute, on any plan; `AGENT_CALLS_PER_MINUTE` if unset. */
+  agentCallsPerMinute: z.number().int().min(1).max(10_000).optional(),
   /** Free-form on/off switches; nothing reads one yet, so a flag is inert until code does. */
   flags: z.record(z.string(), z.boolean()).optional(),
   /** Why support set this, for whoever reads the row next. */
@@ -2396,6 +2404,7 @@ export const WorkspaceOverridesPatch = z.object({
   trialEndsAt: WorkspaceOverrides.shape.trialEndsAt.nullable(),
   plan: WorkspaceOverrides.shape.plan.nullable(),
   runsPaused: WorkspaceOverrides.shape.runsPaused.nullable(),
+  agentCallsPerMinute: WorkspaceOverrides.shape.agentCallsPerMinute.nullable(),
   flags: WorkspaceOverrides.shape.flags.nullable(),
   note: WorkspaceOverrides.shape.note.nullable(),
 });

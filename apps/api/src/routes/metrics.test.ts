@@ -1627,6 +1627,117 @@ describe("API tokens and the MCP server", () => {
     expect(agents.recent.find((q) => q.tool === "lineage")?.subject).toBe("customers");
   });
 
+  it("limits how many calls each token makes in a minute", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    const create = async (tokenName: string) => {
+      const res = await settings({
+        action: "create_token",
+        tokenName,
+        tokenScope: "metrics:read",
+        tokenExpiryDays: 30,
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { token: string }).token;
+    };
+    const setLimit = (overrides: { agentCallsPerMinute: number } | null) =>
+      db
+        .update(schema.workspaces)
+        .set({ overrides })
+        .where(eq(schema.workspaces.id, ids.workspace));
+    const row = and(
+      eq(schema.apiTokens.workspaceId, ids.workspace),
+      eq(schema.apiTokens.name, "Looper"),
+    );
+    const [looper, other] = [await create("Looper"), await create("Bystander")];
+    const list = async (bearer: string) => {
+      const params = { name: "list_metrics", arguments: {} };
+      const res = await mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params }, {}, bearer);
+      // Never an HTTP error: the client would show it as a broken server, not to the model.
+      expect(res.status).toBe(200);
+      return (
+        (await res.json()) as {
+          result: {
+            isError: boolean;
+            structuredContent: { error?: string; retryAfterSeconds?: number };
+          };
+        }
+      ).result;
+    };
+    const refusals = async () =>
+      (
+        await db
+          .select({ detail: schema.agentQuestions.detail, tool: schema.agentQuestions.tool })
+          .from(schema.agentQuestions)
+          .where(
+            and(
+              eq(schema.agentQuestions.workspaceId, ids.workspace),
+              eq(schema.agentQuestions.agentName, "Looper"),
+              eq(schema.agentQuestions.outcome, "error"),
+            ),
+          )
+      ).map((q) => [q.tool, q.detail]);
+
+    await setLimit({ agentCallsPerMinute: 5 });
+    try {
+      // Eight at once: exactly five are answered, however they interleave.
+      const burst = await Promise.all(Array.from({ length: 8 }, () => list(looper)));
+      expect(burst.filter((r) => !r.isError)).toHaveLength(5);
+      const refused = burst.filter((r) => r.isError);
+      expect(refused).toHaveLength(3);
+      for (const r of refused) {
+        expect(r.structuredContent.error).toMatch(
+          /^This token is over its limit of 5 calls a minute\. Wait \d+ seconds/,
+        );
+        expect(r.structuredContent.retryAfterSeconds).toBeGreaterThan(50);
+        expect(r.structuredContent.retryAfterSeconds).toBeLessThanOrEqual(60);
+      }
+      // The log says so once, not once per call of the loop.
+      expect(await refusals()).toEqual([
+        [
+          "list_metrics",
+          expect.stringMatching(/^Over the limit of 5 calls a minute; told to wait /),
+        ],
+      ]);
+
+      // Plain HTTP counts against the same limit, with the status a program looks for.
+      const http = await app.request("/api/metrics/sql", {
+        method: "POST",
+        body: JSON.stringify({ metrics: ["gross_sales"] }),
+        headers: { "content-type": "application/json", authorization: `Bearer ${looper}` },
+      });
+      expect(http.status).toBe(429);
+      expect(Number(http.headers.get("retry-after"))).toBeGreaterThan(50);
+      expect(((await http.json()) as { message: string }).message).toContain("over its limit");
+
+      // Connecting and listing tools still work, and another agent is not held up.
+      const tools = await mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, {}, looper);
+      expect(((await tools.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(
+        3,
+      );
+      expect((await list(other)).isError).toBe(false);
+
+      // A minute after the window opened, the next one starts.
+      await db
+        .update(schema.apiTokens)
+        .set({ windowStartedAt: new Date(Date.now() - 60_001) })
+        .where(row);
+      expect((await list(looper)).isError).toBe(false);
+      const [after] = await db
+        .select({ calls: schema.apiTokens.windowCalls })
+        .from(schema.apiTokens)
+        .where(row);
+      expect(after?.calls).toBe(1);
+      expect(await refusals()).toHaveLength(1);
+    } finally {
+      await setLimit(null);
+    }
+
+    // Without an override the default applies: the same token has room again.
+    const calls = await Promise.all(Array.from({ length: 10 }, () => list(looper)));
+    expect(calls.every((r) => !r.isError)).toBe(true);
+  });
+
   it("refuses requests without a working token of the right scope", async (ctx) => {
     if (!reachable) return ctx.skip();
     const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
