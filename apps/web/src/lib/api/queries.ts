@@ -670,8 +670,9 @@ export const agentDetailQuery = (
     queryKey: ["agents", workspace, project, agent],
     queryFn: () => api(`${base(workspace, project)}/agents/${agent}`, AgentDetail),
     enabled: agent !== null,
+    // Waiting for a new agent's first question; a 404 (revoked meanwhile) stops it.
     refetchInterval: waitForFirst
-      ? (q) => (q.state.data?.agent.lastQuestionAt ? false : 3000)
+      ? (q) => (q.state.status === "error" || q.state.data?.agent.lastQuestionAt ? false : 3000)
       : false,
   });
 
@@ -980,9 +981,14 @@ export const projectSettingsTokensQuery = (workspace: string, project: string) =
     queryFn: () => api(`${base(workspace, project)}/settings/tokens`, ProjectSettingsTokensTab),
   });
 
+/** Its key lets a screen see a settings action in flight (the Agents page keeps its drawer open). */
+export const settingsActionKey = (workspace: string, project: string) =>
+  ["settings-action", workspace, project] as const;
+
 export function useProjectSettingsAction(workspace: string, project: string) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: settingsActionKey(workspace, project),
     mutationFn: (body: ProjectSettingsAction) =>
       api(
         `${base(workspace, project)}/settings/actions`,

@@ -14,10 +14,10 @@ import {
   TableRow,
   toast,
 } from "@starfield/ui";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useIsMutating, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Copy, Plug, Plus } from "lucide-react";
-import { agentsQuery } from "@/lib/api/queries";
+import { agentsQuery, settingsActionKey } from "@/lib/api/queries";
 import { relativeTime } from "@/lib/github";
 import { metricLabel, metricStatus } from "@/lib/status";
 import { AgentPanel } from "./AgentPanel";
@@ -82,6 +82,7 @@ export function AgentsPage({
   onSearch: (patch: { agent?: string | null; connect?: boolean }) => void;
 }) {
   const { data } = useSuspenseQuery(agentsQuery(workspace, project));
+  const creating = useIsMutating({ mutationKey: settingsActionKey(workspace, project) }) > 0;
   const navigate = useNavigate();
   // Every call is in the workspace audit log under its token's name ("API token …").
   const openAudit = () =>
@@ -103,7 +104,8 @@ export function AgentsPage({
   );
   const drawers = (
     <>
-      <Drawer open={connect} onOpenChange={(o) => !o && onSearch({ connect: false })}>
+      {/* Not while its token is being created: closing then would lose a token never shown. */}
+      <Drawer open={connect} onOpenChange={(o) => !o && !creating && onSearch({ connect: false })}>
         {connect ? (
           <ConnectAgent
             workspace={workspace}

@@ -52,7 +52,7 @@ export function ConnectAgent({
         ) : (
           <>
             <span className="flex-1" />
-            <Button size="md" onClick={onDone}>
+            <Button size="md" disabled={act.isPending} onClick={onDone}>
               Cancel
             </Button>
             <Button
@@ -160,7 +160,7 @@ function Waiting({
 }) {
   const qc = useQueryClient();
   const how = connectInstructions(done.client, done.token);
-  const { data } = useQuery(agentDetailQuery(workspace, project, done.tokenId, true));
+  const { data, isError } = useQuery(agentDetailQuery(workspace, project, done.tokenId, true));
   const first = data?.questions.at(-1);
   // Its first question: the list behind this drawer gets it too.
   useEffect(() => {
@@ -192,7 +192,15 @@ function Waiting({
           </Button>
         </div>
       </div>
-      {first ? (
+      {isError && !first ? (
+        <div className="flex flex-col gap-1 rounded-md border border-border px-3.5 py-3">
+          <span className="font-medium">This agent can no longer be found</span>
+          <span className="text-sm text-fg-muted">
+            Its token was revoked, or this page lost touch with the server. Check the list behind
+            this drawer.
+          </span>
+        </div>
+      ) : first ? (
         <div className="flex flex-col gap-2 rounded-md border border-ok-border bg-ok-subtle px-3.5 py-3">
           <span className="flex items-center gap-2 font-medium">
             <Check className="size-4 text-ok-fg" aria-hidden /> Connected: it asked its first

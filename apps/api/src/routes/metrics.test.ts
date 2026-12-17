@@ -849,6 +849,7 @@ describe("API tokens and the MCP server", () => {
     expect(detail.metrics.find((m) => m.name === "nope")).toBeUndefined();
     expect(detail.questions).toHaveLength(asked.length);
     expect((await call(`${base}/agents/not-a-token`)).status).toBe(404);
+    expect((await call(`${base}/agents/${"-".repeat(36)}`)).status).toBe(404);
 
     // Connected from the Agents page: its client and who connected it are kept.
     const created = (await (

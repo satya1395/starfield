@@ -36,7 +36,8 @@ export const agentRoutes = newRouter<Vars>()
       const p = c.get("project");
       const id = c.req.param("agent") ?? "";
       // Not a uuid: no such agent, rather than a database error.
-      if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound("Agent not found");
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+        throw notFound("Agent not found");
       const detail = await readAgentDetail({ workspaceId: p.workspaceId, projectId: p.id }, id);
       if (!detail) throw notFound("Agent not found");
       return c.json(detail);

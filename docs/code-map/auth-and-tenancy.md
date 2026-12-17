@@ -318,7 +318,7 @@ the `tenant` policy like the rest of the `workspaces` row.
   `tags: ["staff"], internal: true`; read on `getSystemDb()` with an explicit column list, write an audit row for the
   workspace it touched, and add a case to [`staff.test.ts`](../../apps/api/src/routes/staff.test.ts#L44)'s `ROUTES`
   so the door cases cover it.
-- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L187) that
+- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L197) that
   reads only through the token's `project` and returns its audit `line` and what it `asked` (stored in
   `agent_questions` for the Agents page); if it needs a new scope, add it to
   `PROJECT_TOKEN_SCOPES` and guard its route with `requireApiToken(scope, …)`.

@@ -9,6 +9,7 @@ import {
   type PROJECT_TOKEN_SCOPES,
 } from "@starfield/contracts";
 import { and, count, desc, eq, gte, inArray, isNotNull, max, notInArray, sql } from "drizzle-orm";
+import { HTTPException } from "hono/http-exception";
 import { getDb, schema } from "../db";
 import { readMetricList } from "./metricReads";
 
@@ -49,7 +50,15 @@ async function agentRows(scope: Scope, tokenId?: string): Promise<AgentSummary[]
       expiresAt: t.expiresAt,
     })
     .from(t)
-    .leftJoin(schema.users, eq(schema.users.id, t.createdByUserId))
+    // The creator's name through their membership of this workspace (users has no RLS).
+    .leftJoin(
+      schema.memberships,
+      and(
+        eq(schema.memberships.userId, t.createdByUserId),
+        eq(schema.memberships.workspaceId, scope.workspaceId),
+      ),
+    )
+    .leftJoin(schema.users, eq(schema.users.id, schema.memberships.userId))
     .where(
       and(
         eq(t.workspaceId, scope.workspaceId),
@@ -154,7 +163,11 @@ export async function readAgentDetail(scope: Scope, tokenId: string): Promise<Ag
   const envs = [...new Set([...byMetric.values()].map((m) => m.env))];
   const health = new Map<string, MetricHealthState>();
   for (const slug of envs) {
-    const list = await readMetricList(scope, slug).catch(() => null);
+    // An environment deleted since it was asked about has no health now; anything else is an error.
+    const list = await readMetricList(scope, slug).catch((e: unknown) => {
+      if (e instanceof HTTPException && e.status === 404) return null;
+      throw e;
+    });
     for (const m of list?.metrics ?? []) health.set(`${slug}:${m.name}`, m.health.state);
   }
   return {

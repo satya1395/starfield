@@ -99,5 +99,10 @@ describe("AgentsPage", () => {
     expect(within(shown).getByText("Add this to .cursor/mcp.json")).toBeInTheDocument();
     expect(within(shown).getByText(/"Authorization": "Bearer sfp_/)).toBeInTheDocument();
     expect(within(shown).getByText("Waiting for its first question")).toBeInTheDocument();
+    // Revoked before it asked: the wait stops and says so.
+    fx.resetAgents();
+    expect(
+      await screen.findByText("This agent can no longer be found", undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
   });
 });

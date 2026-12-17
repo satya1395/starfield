@@ -140,6 +140,16 @@ async function record(c: TokenContext, tool: string, text: string, asked: Asked)
   const token = c.get("token");
   const p = c.get("project");
   const db = getDb();
+  // Hold the token for the rest of this request so a revoke waits and then nulls the question's
+  // token_id (on delete set null). A revoke that committed first leaves no row: record it with
+  // no token rather than failing the foreign key.
+  const [held] = await db
+    .select({ id: schema.apiTokens.id })
+    .from(schema.apiTokens)
+    .where(
+      and(eq(schema.apiTokens.workspaceId, token.workspaceId), eq(schema.apiTokens.id, token.id)),
+    )
+    .for("key share");
   await db.insert(schema.auditEvents).values({
     workspaceId: token.workspaceId,
     actorLabel: `API token ${token.name}`,
@@ -151,7 +161,7 @@ async function record(c: TokenContext, tool: string, text: string, asked: Asked)
   await db.insert(schema.agentQuestions).values({
     workspaceId: token.workspaceId,
     projectId: p.id,
-    tokenId: token.id,
+    tokenId: held?.id ?? null,
     agentName: token.name,
     tool,
     metric: asked.metric ?? null,
