@@ -65,6 +65,11 @@ const events: { id: AlertEvent; label: string; hint: string }[] = [
   { id: "issue_regressed", label: "Issue regressed", hint: "A resolved issue recurs." },
   { id: "run_duration", label: "Run slower than", hint: "A run exceeds the duration below." },
   {
+    id: "metric_health",
+    label: "Metric unhealthy",
+    hint: "A run leaves a metric Failed test, Old data or Broken (errors) or Test warning (a warning).",
+  },
+  {
     id: "credential_expiry",
     label: "Credential expiring",
     hint: "A warehouse key or token is within 7 days of expiry.",
@@ -114,6 +119,11 @@ const preview = (
       title: `daily_build ran ${threshold}+`,
       body: `daily_build #4812 took 6m 41s, above the ${threshold} threshold. Slowest model fct_orders 1m 48s.`,
       tone: "warn" as const,
+    },
+    metric_health: {
+      title: "gross_sales went from Healthy to Old data",
+      body: "unique_stg_payments_payment_id failed on 214 rows. True up to run #4808. daily_build #4812 · Production",
+      tone: "err" as const,
     },
     credential_expiry: {
       title: "Warehouse key expires in 3 days",
@@ -624,13 +634,20 @@ function RuleDrawer({
                 <Input
                   mono
                   value={d.selector}
-                  placeholder="optional · e.g. tag:finance  ·  +orders  ·  source:stripe.*"
+                  placeholder={
+                    d.event === "metric_health"
+                      ? "optional · a metric name, e.g. gross_sales  ·  finance_*"
+                      : "optional · e.g. tag:finance  ·  +orders  ·  source:stripe.*"
+                  }
                   onChange={(e) => patch({ selector: e.target.value })}
                 />
               </div>
               <p className="text-xs text-fg-muted">
                 Applies to {d.jobs.length ? d.jobs.join(", ") : "every job"}
-                {d.selector ? `, limited to nodes matching ${d.selector}` : ""}.
+                {d.selector
+                  ? `, limited to ${d.event === "metric_health" ? "metrics" : "nodes"} matching ${d.selector}`
+                  : ""}
+                .
               </p>
             </div>
           )}
@@ -646,7 +663,11 @@ function RuleDrawer({
         </Field>
         <Field
           label="Throttle"
-          hint="Repeats of the same issue are grouped; a resolved issue that recurs always alerts."
+          hint={
+            d.event === "metric_health"
+              ? "Once per issue sends when a run makes a metric worse, not on every run that repeats it."
+              : "Repeats of the same issue are grouped; a resolved issue that recurs always alerts."
+          }
         >
           {() => (
             <div className="flex flex-wrap gap-1.5">
@@ -682,7 +703,10 @@ function RuleDrawer({
                   acme-analytics · production · rule: {d.name || "untitled"}
                 </span>
                 <span className="flex gap-1.5 pt-1">
-                  {["Open run", "Re-run from failure", "Mute 7d"].map((b) => (
+                  {(d.event === "metric_health"
+                    ? ["Open metric"]
+                    : ["Open run", "Re-run from failure", "Mute 7d"]
+                  ).map((b) => (
                     <span
                       key={b}
                       className="rounded-sm border border-border bg-surface px-2 py-0.5 text-xs"

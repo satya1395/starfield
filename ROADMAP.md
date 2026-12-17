@@ -37,8 +37,8 @@ credentials or runs.
 | 4 | Alerts, quality and GitHub | Get alerted on failures, track test history and source freshness, check pull requests | Shipped |
 | 5 | Web console | Do all of the above from a browser instead of the API | Shipped |
 | 6 | Deploy to AWS | Install starfield in your own AWS account and upgrade it without stopping runs | Shipped |
-| 7 | Metric layer | See every metric in a project, what it is built on, and whether it can be trusted right now | Planned |
-| 8 | Connect any agent | Give Claude, ChatGPT, Cursor or your own agent the project's metrics through MCP, with a token, limits and a log of every question | Planned |
+| 7 | Metric layer | See every metric in a project, what it is built on, and whether it can be trusted right now; get alerted when it cannot | Shipped |
+| 8 | Connect any agent | Give Claude, ChatGPT, Cursor or your own agent the project's metrics, their health and then their values through MCP, with a token, limits and a log of every question | Planned |
 | 9 | Ask, for engineers | Research a question in the console with the same tools, and turn an answer worth keeping into a metric, checked to return the same number | Planned |
 | 10 | Grow the metric layer | When an agent asks for a metric nobody has defined, draft it as a tested pull request that a person merges | Planned |
 | 11 | Easier to try and adopt | Try it with Docker alone; use it as a single team without workspaces | Planned |
@@ -133,8 +133,8 @@ Throughout:
 
 ### 7. Metric layer
 
-- **A Metrics page** for each project and environment: every metric, the model it is built on, its
-  health now and over the last 14 days, and how often agents asked for it.
+- **A Metrics page** for each project and environment: every metric, the model it is built on, and
+  its health now and over the last 14 runs.
 - **Health from the last build.** starfield reads each metric's models and their tests from the
   latest run:
   - *Healthy*: the models built and their tests passed.
@@ -152,11 +152,10 @@ Throughout:
 - **One metric's page**: its definition, time dimension, the dimensions it can be split by, its
   owner and file, the compiled SQL, and its lineage from source to metric with the state of each
   step.
-- **Query a metric through the API**: starfield compiles the definition to SQL, runs it in the
-  warehouse with the read-only role, and returns the value with its health, the build it is true up
-  to, and, when it is not healthy, why.
-- Alert rules can fire on a metric going *Failed test*, *Old data* or *Broken*, not only on a
-  failed run.
+- **Alert rules on metric health**: a rule fires when a run leaves a metric *Failed test*, *Old
+  data* or *Broken* (or, if asked, *Test warning*), not only on a failed run. It can be limited to
+  some metrics by name, and "once per issue" sends when a metric gets worse, not on every run that
+  repeats it.
 
 ### 8. Connect any agent
 
@@ -164,18 +163,25 @@ Throughout:
   an expiry, and a name such as "Release checker". They are checked on every request, and turning
   one off works at once.
 - **An MCP server** at `/mcp` that authenticates with those tokens. Its tools:
-  - `list_metrics`, `query_metric`;
+  - `list_metrics`, `read_metric`: each metric's definition, its health, the build it is true up
+    to and, when it is not healthy, why;
+  - `query_metric`, once querying a metric (below) ships;
   - `search_models`, `read_model`, `lineage`;
   - `run_status`, `failing_tests`;
   - `run_query`: read-only SQL, at most 1,000 rows, off unless a project allows it;
   - `open_pull_request`: proposes a change; a person merges.
+- **Query a metric**, through the API and `query_metric`: starfield compiles the definition to SQL,
+  runs it in the warehouse with the read-only role, and returns the value with its health, the
+  build it is true up to, and, when it is not healthy, why. It comes after the tools above: an
+  agent can already write SQL, and what it lacks first is which numbers are safe to use and what
+  they mean.
 - **A rule for unhealthy metrics**, set per project for each state. By default *Test warning*,
   *Failed test* and *Old data* are sent with a warning, and *Broken* is held back. A warning tells
   the agent what to tell its user ("do not present this as today's figure", or "this includes 214
   rows that failed a test") and where to look.
 - **An Agents page**: connect an agent with the copy-paste setup for Claude Code, Claude, ChatGPT,
   Cursor or any MCP client, see that it connected, and see each agent's owner, scope, questions and
-  last use.
+  last use. The Metrics page shows how often agents asked for each metric.
 - **Every question is logged** in the audit log: which agent, which metric or query, and what
   health it was sent with.
 - Every agent reads through one warehouse role per environment, so every agent sees the same data.

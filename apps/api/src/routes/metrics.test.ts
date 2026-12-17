@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { type MetricDetail, type MetricList, RUNNER_PROTOCOL_CURRENT } from "@starfield/contracts";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
 import { getSystemDb, schema } from "../db";
 
@@ -466,5 +467,88 @@ describe("metrics", () => {
     if (!reachable) return ctx.skip();
     expect((await call(`${base}/metrics/nope`)).status).toBe(404);
     expect((await call(`${base}/metrics?env=nope`)).status).toBe(404);
+  });
+});
+
+describe("metric health alerts", () => {
+  /** Records a finished production run and returns what each rule delivered for it. */
+  async function finished(number: number, nodes: unknown[], status: "succeeded" | "failed") {
+    const runner = await heldRun(number);
+    expect((await runner("/results", JSON.stringify({ step: 1, nodes }))).status).toBe(200);
+    expect((await runner("/finish", JSON.stringify({ status, summary: "" }))).status).toBe(200);
+    await drainAlertEvaluations();
+    const db = getSystemDb();
+    const [run] = await db
+      .select({ id: schema.runs.id })
+      .from(schema.runs)
+      .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, number)));
+    const rows = await db
+      .select({ rule: schema.alertDeliveries.rule, text: schema.alertDeliveries.text })
+      .from(schema.alertDeliveries)
+      .where(eq(schema.alertDeliveries.runId, run?.id as string));
+    return Object.fromEntries(rows.map((r) => [r.rule, r.text]));
+  }
+  const tests = (status: string) => [
+    result("test", "not_null_orders_amount", status, status === "pass" ? 0 : 1),
+    result("test", "stg_payments", status, status === "pass" ? 0 : 1),
+  ];
+
+  it("sends when a run leaves a metric unhealthy, and only on the change once per issue", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    const db = getSystemDb();
+    await db.insert(schema.channels).values({
+      workspaceId: ids.workspace,
+      slug: "metric-alerts",
+      name: "metrics@acme.com",
+      kind: "email",
+    });
+    const rule = (slug: string, name: string, more: Record<string, unknown>) => ({
+      workspaceId: ids.workspace,
+      projectId: ids.project,
+      slug,
+      name,
+      event: "metric_health",
+      channelIds: ["metric-alerts"],
+      ...more,
+    });
+    await db.insert(schema.alertRules).values([
+      rule("metric-errors", "Metric errors", { severity: "error", throttle: "once per issue" }),
+      rule("new-customers", "New customers", {
+        severity: "any",
+        throttle: "immediately",
+        selector: "new_*",
+      }),
+    ]);
+
+    // Everything builds and passes: the metrics recover, which sends nothing.
+    expect(
+      await finished(
+        60,
+        [...MODELS.map((m) => result("model", m, "success")), ...tests("pass")],
+        "succeeded",
+      ),
+    ).toEqual({});
+
+    // stg_orders fails, so everything after it is skipped and every metric is old data.
+    const broken = [
+      result("model", "stg_customers", "success"),
+      result("model", "stg_payments", "success"),
+      result("model", "stg_orders", "error"),
+      result("model", "orders", "skipped"),
+      result("model", "customers", "skipped"),
+    ];
+    const first = await finished(61, broken, "failed");
+    expect(first["Metric errors"]).toMatch(/ went from Healthy to Old data \(\+5 more\)$/);
+    expect(first["New customers"]).toBe("new_customers went from Healthy to Old data");
+
+    // The same failure again: no change, so "once per issue" stays quiet; "immediately" repeats.
+    expect(await finished(62, broken, "failed")).toEqual({
+      "New customers": "new_customers is still Old data",
+    });
+
+    // A run that reads none of the metrics' models says nothing new about them.
+    expect(
+      await finished(63, [result("model", "unrelated_model", "success")], "succeeded"),
+    ).toEqual({});
   });
 });
