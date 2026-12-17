@@ -178,8 +178,8 @@ sequenceDiagram
       the SQL. starfield never runs it. Health covers every table the SQL reads for each metric, joined
       dimensions and the time spine included: the compiler reports the tables, and `artifacts.tables`
       on the same run's `manifest.json` says which model each one is ([`semanticTables`](../../apps/api/src/lib/metricLayer.ts#L83),
-      stored at upload). It is the run's own list, so a later run that is still going changes nothing; a table it does
-      not have is named in `unchecked`. A metric held back leaves the request with no SQL. One question row per metric, with
+      stored at upload). It is the run's own list, so a later run that is still going changes nothing. A table it does
+      not have is named in `unchecked`; a model the project has since renamed or removed gets no SQL until the next build. A metric held back leaves the request with no SQL. One question row per metric, with
       the SQL in `agent_questions.sql`. Why: [design](../design/query-metric.md).
     - *The rule for unhealthy metrics.* `projects.agent_rule` (null: the defaults in contracts'
       `DEFAULT_AGENT_RULE`) says, per state, whether agents get a metric with a warning or have it

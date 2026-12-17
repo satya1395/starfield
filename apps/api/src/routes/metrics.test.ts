@@ -1136,7 +1136,8 @@ describe("API tokens and the MCP server", () => {
     );
 
     // Which model a table is comes from the same run as the SQL. A later run that is still going
-    // has moved customers to another schema, and then renamed it: the answer stays what it was.
+    // has moved customers to another schema: the answer stays what it was. Once it has renamed the
+    // model, what the old one was built from is gone, so there is no SQL that reads it.
     const byCustomer = { metrics: ["gross_sales"], dimensions: ["customer__first_order__month"] };
     const going = await heldRun(91);
     const moved = await going("/artifacts/manifest.json", manifestIn("analytics.gold"));
@@ -1151,9 +1152,10 @@ describe("API tokens and the MCP server", () => {
         .set({ name: to, uniqueId: `model.acme_analytics.${to}` })
         .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, from)));
     await rename("customers", "dim_customers");
-    const renamed = await sqlOf(byCustomer);
-    expect(renamed.metrics[0]?.health.state).toBe("old_data");
-    expect(renamed.unchecked).toEqual([]);
+    expect(await errorOf(byCustomer)).toContain(
+      "The project no longer has customers, which run #90",
+    );
+    expect((await sqlOf({ metrics: ["gross_sales"] })).sql).toContain("analytics.marts.orders");
     await rename("dim_customers", "customers");
 
     // A table the run's manifest does not know is named, and with no table list there is no SQL.

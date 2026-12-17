@@ -292,18 +292,12 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
         unchecked.add(table);
         continue;
       }
-      // A run that is still going may have renamed or removed the model already. Its table is the
-      // one this SQL reads all the same, and its own builds are on record by name.
-      if (!graph.has(model)) {
-        const name = model.split(".")[2] ?? model;
-        graph.set(model, {
-          uniqueId: model,
-          name,
-          kind: "model",
-          materialization: "",
-          upstream: [],
-        });
-      }
+      // A newer manifest, of a run still going or of another environment, has renamed or removed
+      // the model. What it was built from went with it, so a failure behind it would go unseen.
+      if (!graph.has(model))
+        throw failure(
+          `The project no longer has ${model.split(".")[2] ?? model}, which run #${manifest.run} in ${environment.name} built and this SQL reads, so starfield cannot say whether its data is good. After the next build in ${environment.name}, ask again.`,
+        );
       if (!m.models.includes(model)) extra.push(model);
     }
     joined.set(m.name, extra);
