@@ -125,7 +125,9 @@ Throughout:
 - Every answer carries its health and the build it comes from. starfield never presents data as
   current when it is not.
 - The warehouse runs every query, under a read-only role with a row limit and a timeout. starfield
-  keeps the questions, the SQL and the results' metadata, not copies of tables.
+  keeps the questions, the SQL and the results' metadata, not copies of tables; an aggregated
+  answer of at most 1,000 rows is cached until the next build, for a day at most, unless a project
+  turns caching off ([design](docs/design/query-metric.md)).
 - A person merges. An agent may open a pull request, but never merges one or writes to a
   production schema.
 - starfield does not call an LLM for an agent: the agent brings its own model. Only the console's
