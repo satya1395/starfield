@@ -6,7 +6,7 @@ no environment, so it holds no secret. `src/lib/metricCompiler.ts` is the other 
 
     → {"key": "…", "dialect": "snowflake", "request": {…}, "manifest": "…"}   manifest: when asked
     ← {"need": "manifest"}                    it does not hold the manifest of this key
-    ← {"ok": {"sql": "…", "reads": {…}, "dates": {…}, "dimensions": […]}}
+    ← {"ok": {"sql": "…", "reads": {…}, "dates": {…}, "dimensions": […], "splits": […]}}
     ← {"refused": "…"}                        a sentence for whoever asked
     ← {"failed": "…"}                         our fault, or MetricFlow's: for the log
 """
@@ -91,6 +91,7 @@ class Project:
         # Every table MetricFlow can read: one per semantic model, and the time spines.
         nodes = [x["node_relation"] for x in [*(raw.get("semantic_models") or []), *spines] if x.get("node_relation")]
         self.relations = sorted({n["relation_name"] for n in nodes if n.get("relation_name")})
+        self.table_of = {s["name"]: s["node_relation"]["relation_name"] for s in raw.get("semantic_models") or []}
         self.engines: dict[str, MetricFlowEngine] = {}
 
     def engine(self, dialect: str) -> MetricFlowEngine:
@@ -118,12 +119,15 @@ class Names:
     def __init__(self, engine: MetricFlowEngine, metrics: list[str], grains: set[str]) -> None:
         self.metrics, self.grains = metrics, grains
         self.kinds: dict[str, str] = {}
+        self.models: dict[str, str] = {}
         for item in engine.list_group_bys(metrics):
             dunder = getattr(item, "granularity_free_dunder_name", None)
             if dunder is None:
                 self.kinds[item.name] = "entity"
             else:
                 self.kinds[dunder] = "time" if item.type.value == "time" else "dimension"
+                if item.semantic_model_reference:
+                    self.models[dunder] = item.semantic_model_reference.semantic_model_name
 
     def resolve(self, asked: str) -> tuple[str, str | None]:
         """The full name and the grain. `status` is enough when only one dimension ends in it."""
@@ -142,9 +146,19 @@ class Names:
             "A time dimension takes a grain, as in metric_time__month."
         )
 
-    def group(self, asked: str) -> str:
+    def group(self, asked: str, by: str | None = None) -> str:
+        """The name to group by. `by` is the grain of a time dimension that was asked for without one."""
         name, grain = self.resolve(asked)
+        grain = grain or (by if self.kinds[name] == "time" else None)
         return f"{name}__{grain}" if grain else name
+
+    def splits(self, table_of: dict[str, str]) -> list[dict]:
+        """The columns to choose from, and the table each is in. Not the entities: those are keys."""
+        return [
+            {"name": name, "time": self.kinds[name] == "time", "table": table_of.get(model)}
+            for name, model in sorted(self.models.items())
+            if name != "metric_time"
+        ]
 
     def reference(self, asked: str) -> str:
         """The name as MetricFlow's filter templates write it."""
@@ -200,7 +214,7 @@ def compile_request(project: Project, dialect: str, request: dict) -> dict:
             raise Refused(f'The environment\'s latest build does not define a metric "{name}".')
     engine = project.engine(dialect)
     names = Names(engine, metrics, project.grains)
-    groups = [names.group(d) for d in request.get("dimensions") or []]
+    groups = [names.group(d, request.get("dimension_grain")) for d in request.get("dimensions") or []]
     if request.get("grain"):
         groups = [names.group(f"metric_time__{request['grain']}"), *groups]
     groups = list(dict.fromkeys(groups))
@@ -239,6 +253,7 @@ def compile_request(project: Project, dialect: str, request: dict) -> dict:
         "sql": sql,
         "reads": {name: project.read_by(text, dialect) for name, text in alone.items()},
         "dimensions": groups,
+        "splits": names.splits(project.table_of),
         "dates": {
             "start": used.start_time.date().isoformat() if used and start else None,
             "end": used.end_time.date().isoformat() if used and end else None,

@@ -2,7 +2,7 @@
 
 _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do not edit by hand._
 
-139 routes. Everything is under `/api` on the web app's origin. "Contracts" are the `@starfield/contracts` schemas the handler calls `.parse` on: request bodies and queries on the way in, read models on the way out. Who may call what: [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
+140 routes. Everything is under `/api` on the web app's origin. "Contracts" are the `@starfield/contracts` schemas the handler calls `.parse` on: request bodies and queries on the way in, read models on the way out. Who may call what: [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
 
 ## [app.ts](../../apps/api/src/app.ts)
 
@@ -67,8 +67,9 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| GET | [`/api/workspaces/:workspace/projects/:project/metrics`](../../apps/api/src/routes/metrics.ts#L18) |  |
-| GET | [`/api/workspaces/:workspace/projects/:project/metrics/:metric`](../../apps/api/src/routes/metrics.ts#L38) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/metrics`](../../apps/api/src/routes/metrics.ts#L31) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/metrics/:metric`](../../apps/api/src/routes/metrics.ts#L51) |  |
+| GET | [`/api/workspaces/:workspace/projects/:project/metrics/:metric/sql`](../../apps/api/src/routes/metrics.ts#L77) | `MetricPanelSqlQuery` |
 
 ## [routes/metricSql.ts](../../apps/api/src/routes/metricSql.ts)
 

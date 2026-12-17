@@ -1,8 +1,21 @@
-import { isHeldBack, MetricDetail, MetricList } from "@starfield/contracts";
+import {
+  isHeldBack,
+  MetricDetail,
+  MetricList,
+  MetricPanelSql,
+  MetricPanelSqlQuery,
+} from "@starfield/contracts";
 import { readAgentRule, readMetricAgentDetail, readMetricAgents } from "../lib/agentReads";
-import { type AppContext, requireProject, requireUser, requireWorkspace } from "../lib/context";
+import {
+  type AppContext,
+  requireProject,
+  requireProjectUnscoped,
+  requireUser,
+  requireWorkspace,
+} from "../lib/context";
 import { notFound } from "../lib/http";
 import { readMetricDetail, readMetricList } from "../lib/metricReads";
+import { readPanelSql } from "../lib/metricSql";
 import { defineRoute, newRouter } from "../lib/openapi";
 
 type Vars = AppContext["var"];
@@ -59,4 +72,22 @@ export const metricRoutes = newRouter<Vars>()
       );
       return c.json({ ...detail, agents });
     },
+  )
+  .openapi(
+    defineRoute("get", "/api/workspaces/:workspace/projects/:project/metrics/:metric/sql", {
+      tags: ["metrics"],
+      summary: "Compile a metric to SQL for its page: rows per period, and one column to split by",
+      // It waits for the compiler, so it holds no transaction: `readPanelSql` opens its own.
+      guard: [requireUser, requireProjectUnscoped],
+      query: MetricPanelSqlQuery,
+      response: MetricPanelSql,
+    }),
+    async (c) =>
+      c.json(
+        await readPanelSql(
+          c.get("project"),
+          c.req.param("metric") ?? "",
+          MetricPanelSqlQuery.parse(c.req.query()),
+        ),
+      ),
   );

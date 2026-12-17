@@ -122,6 +122,22 @@ def test_filters_dates_order_and_limit(compile_, rows):
     assert a["ok"]["dimensions"] == ["order__status"]
 
 
+def test_it_lists_what_a_metric_can_be_split_by(compile_, rows):
+    answer = compile_(metrics=["gross_sales"], grain="month")["ok"]
+    assert answer["splits"] == [
+        {"name": "customer__first_order", "time": True, "table": "analytics.marts.customers"},
+        {"name": "order__order_date", "time": True, "table": "analytics.marts.orders"},
+        {"name": "order__status", "time": False, "table": "analytics.marts.orders"},
+    ]
+    # A time column follows the grain it is given, unless the request names one itself.
+    by = dict(metrics=["gross_sales"], dimension_grain="month")
+    assert compile_(**by, dimensions=["customer__first_order"])["ok"]["dimensions"] == ["customer__first_order__month"]
+    assert compile_(**by, dimensions=["customer__first_order__year"])["ok"]["dimensions"] == [
+        "customer__first_order__year"
+    ]
+    assert compile_(**by, dimensions=["order__status"])["ok"]["dimensions"] == ["order__status"]
+
+
 def test_dates_widened_to_whole_periods_are_reported(compile_, rows):
     exact = compile_(metrics=["gross_sales"], start="2026-02-10", end="2026-02-11")
     assert rows(exact) == [(25.0,)]

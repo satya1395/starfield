@@ -32,7 +32,14 @@ export interface CompiledMetric {
   reads: Record<string, string[]>;
   dimensions: string[];
   dates: { start: string | null; end: string | null };
+  /** The columns the metrics can be split by, and the table each is in. */
+  splits: { name: string; time: boolean; table: string | null }[];
 }
+
+/** A request, and the grain of a time dimension it names without one. */
+export type CompileRequest = Omit<MetricSqlRequest, "environment"> & {
+  dimension_grain?: MetricSqlRequest["grain"];
+};
 
 /** The request cannot be compiled; the message says what to change. */
 export class CompileRefused extends Error {}
@@ -177,7 +184,7 @@ export async function compileMetric(opts: {
   key: string;
   manifest: () => Promise<string>;
   dialect: string;
-  request: Omit<MetricSqlRequest, "environment">;
+  request: CompileRequest;
 }): Promise<CompiledMetric> {
   const message = { key: opts.key, dialect: opts.dialect, request: opts.request };
   let reply = await ask(message);

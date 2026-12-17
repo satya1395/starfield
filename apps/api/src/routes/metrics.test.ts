@@ -5,6 +5,7 @@ import {
   DEFAULT_AGENT_RULE,
   type MetricDetail,
   type MetricList,
+  type MetricPanelSql,
   type MetricSql,
   RUNNER_PROTOCOL_CURRENT,
 } from "@starfield/contracts";
@@ -18,12 +19,15 @@ import { setOutboundForTests } from "../lib/outbound";
 
 /** The workspace whose transaction was open at each compile: none may be, it holds a connection. */
 const compiledInside: (string | null)[] = [];
+/** Set to make the compiler fail the way it does when it is missing, busy or late. */
+let compilerDown = false;
 vi.mock("../lib/metricCompiler", async (original) => {
   const real = await original<typeof import("../lib/metricCompiler")>();
   return {
     ...real,
     compileMetric: (o: Parameters<typeof real.compileMetric>[0]) => {
       compiledInside.push(currentWorkspaceId());
+      if (compilerDown) return Promise.reject(new real.CompilerUnavailable("down for a test"));
       return real.compileMetric(o);
     },
   };
@@ -1255,6 +1259,133 @@ describe("API tokens and the MCP server", () => {
       .orderBy(desc(schema.auditEvents.createdAt))
       .limit(2);
     expect(sources.map((e) => e.source)).toEqual(["API", "API"]);
+  });
+
+  it("shows a person a metric's SQL on its panel, whatever its health", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    if (!metricCompilerInstalled() && !process.env.CI) return ctx.skip();
+    const db = getSystemDb();
+    const asked = async () =>
+      (
+        await db
+          .select({ id: schema.agentQuestions.id })
+          .from(schema.agentQuestions)
+          .where(eq(schema.agentQuestions.workspaceId, ids.workspace))
+      ).length;
+    const before = await asked();
+    const compiles = compiledInside.length;
+    const path = (metric: string, query = "") => `${base}/metrics/${metric}/sql${query}`;
+    const panel = async (metric: string, query = "") => {
+      const res = await call(path(metric, query));
+      expect(res.status).toBe(200);
+      return (await res.json()) as MetricPanelSql;
+    };
+
+    // By month and in production unless asked otherwise, from the run the agents' SQL comes from.
+    const monthly = await panel("gross_sales");
+    expect(monthly).toEqual(
+      expect.objectContaining({
+        missing: null,
+        warehouse: "Postgres",
+        definedIn: expect.objectContaining({ number: 90 }),
+        alsoReads: [],
+        unchecked: [],
+        heldBack: null,
+      }),
+    );
+    expect(monthly.sql).toContain("DATE_TRUNC('month', order_date)");
+    // The metric's own date is not offered: "one row per" already splits by it.
+    expect(monthly.splits).toEqual([
+      { name: "customer__first_order", label: "first_order", model: "customers", time: true },
+      { name: "order__status", label: "status", model: "orders", time: false },
+    ]);
+    expect((await panel("gross_sales", "?grain=total")).sql).not.toContain("DATE_TRUNC");
+    expect((await panel("gross_sales", "?grain=year&split=order__status")).sql).toMatch(
+      /DATE_TRUNC\('year', order_date\)[\s\S]*status AS order__status/,
+    );
+
+    // A time column follows the period, by month for a total. Its table is out of date: said so.
+    const joined = await panel("gross_sales", "?grain=year&split=customer__first_order");
+    expect(joined.sql).toContain("customer__first_order__year");
+    expect(joined.alsoReads).toEqual([
+      { model: "customers", health: expect.objectContaining({ state: "old_data" }) },
+    ]);
+    expect((await panel("gross_sales", "?grain=total&split=customer__first_order")).sql).toContain(
+      "customer__first_order__month",
+    );
+
+    // Held back from agents, by its own state or a joined table's: a person still gets it.
+    const set = (agentRule: Record<string, string>) =>
+      settings({ action: "set_agent_rule", agentRule });
+    expect((await set({ ...DEFAULT_AGENT_RULE, old_data: "hold" })).status).toBe(200);
+    const own = await panel("new_customers");
+    expect(own.sql).toContain("SELECT");
+    expect(own.heldBack).toEqual({ state: "old_data", model: null });
+    const byJoin = await panel("gross_sales", "?split=customer__first_order");
+    expect(byJoin.heldBack).toEqual({ state: "old_data", model: "customers" });
+    expect((await panel("gross_sales")).heldBack).toBeNull();
+    expect((await set(DEFAULT_AGENT_RULE)).status).toBe(200);
+
+    // Why there is none.
+    const missing = async (metric: string, query = "") => {
+      const a = await panel(metric, query);
+      expect(a.sql).toBeNull();
+      return a.missing;
+    };
+    // Staging builds branches here. Were it to build the project's own models, it has no run yet.
+    expect(await missing("gross_sales", "?env=staging")).toEqual(
+      expect.objectContaining({ reason: "branches", elsewhere: ["Production"] }),
+    );
+    const stagingContributes = (value: boolean) =>
+      db
+        .update(schema.environments)
+        .set({ contributesToLineage: value })
+        .where(
+          and(
+            eq(schema.environments.projectId, ids.project),
+            eq(schema.environments.slug, "staging"),
+          ),
+        );
+    await stagingContributes(true);
+    expect((await missing("gross_sales", "?env=staging"))?.reason).toBe("no_build");
+    await stagingContributes(false);
+    expect(await missing("gross_sales", "?split=region")).toEqual({
+      reason: "refused",
+      detail: expect.stringContaining("order__status"),
+      elsewhere: [],
+    });
+    compilerDown = true;
+    try {
+      expect((await missing("gross_sales"))?.reason).toBe("unavailable");
+    } finally {
+      compilerDown = false;
+    }
+    expect((await call(path("revenue"))).status).toBe(404);
+    expect((await call(path("gross_sales", "?env=nope"))).status).toBe(404);
+    expect((await call(path("gross_sales", "?grain=hour"))).status).toBe(400);
+
+    // Only for members with access to the project, though it opens its own transactions.
+    expect((await app.request(path("gross_sales"))).status).toBe(401);
+    const other = "metrics+outsider@acme.com";
+    await db.insert(schema.users).values({ email: other, name: "Outsider" }).onConflictDoNothing();
+    const login = await app.request("/api/auth/dev-login", {
+      method: "POST",
+      body: JSON.stringify({ email: other }),
+      headers: { "content-type": "application/json" },
+    });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] as string;
+    const as = () => app.request(path("gross_sales"), { headers: { cookie } });
+    expect((await as()).status).toBe(403);
+    const [user] = await db.select().from(schema.users).where(eq(schema.users.email, other));
+    await db
+      .insert(schema.memberships)
+      .values({ workspaceId: ids.workspace, userId: user?.id as string, role: "member" });
+    expect((await as()).status).toBe(403);
+
+    // No transaction is open while it compiles, and a person's look is no agent's question.
+    expect(compiledInside.length).toBeGreaterThan(compiles);
+    expect(new Set(compiledInside)).toEqual(new Set([null]));
+    expect(await asked()).toBe(before);
   });
 
   it("gives a token with models:read and runs:read the model and run tools", async (ctx) => {

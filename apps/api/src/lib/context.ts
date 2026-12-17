@@ -31,8 +31,8 @@ export const requireUser: MiddlewareHandler<{ Variables: Vars }> = async (c, nex
   await next();
 };
 
-/** Resolves `:workspace` (slug) and checks membership. Every tenant query goes through this. */
-export const requireWorkspace: MiddlewareHandler<{ Variables: Vars }> = async (c, next) => {
+/** Finds `:workspace` (slug) and the user's membership of it, and sets `tenant`. */
+async function resolveTenant(c: AppContext): Promise<Workspace> {
   const user = c.get("user");
   const slug = c.req.param("workspace");
   if (!slug) throw notFound("Workspace not found");
@@ -52,8 +52,14 @@ export const requireWorkspace: MiddlewareHandler<{ Variables: Vars }> = async (c
   if (!row) throw forbidden("You are not a member of this workspace");
   if (row.membership.deprovisionedAt) throw forbidden("Your access was deprovisioned");
   c.set("tenant", { user, workspace: row.workspace, membership: row.membership });
+  return row.workspace;
+}
+
+/** Resolves `:workspace` (slug) and checks membership. Every tenant query goes through this. */
+export const requireWorkspace: MiddlewareHandler<{ Variables: Vars }> = async (c, next) => {
+  const workspace = await resolveTenant(c);
   // The rest of the request runs fenced to this workspace by row-level security (docs/SECURITY.md).
-  await withTenant(row.workspace.id, () => next());
+  await withTenant(workspace.id, () => next());
 };
 
 const roleRank = { viewer: 0, developer: 1, admin: 2 } as const;
@@ -112,6 +118,18 @@ export const requireProject: MiddlewareHandler<{ Variables: Vars }> = async (c, 
     throw forbidden("You do not have access to this project. Ask its owner team for access.");
   c.set("project", project);
   c.set("projectRole", role);
+  await next();
+};
+
+/**
+ * `requireWorkspace` and `requireProject` in one, for a handler that waits on something slow: the
+ * same checks, in a transaction that ends before the handler starts, so that no connection is held
+ * meanwhile. The handler must read and write inside `withTenant(workspace.id, …)` itself; outside
+ * it, queries run as the owner, without RLS.
+ */
+export const requireProjectUnscoped: MiddlewareHandler<{ Variables: Vars }> = async (c, next) => {
+  const workspace = await resolveTenant(c);
+  await withTenant(workspace.id, () => requireProject(c, async () => {}));
   await next();
 };
 

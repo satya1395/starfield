@@ -7,10 +7,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { useState } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { server } from "@/mocks/server";
+import type { MetricSqlChoice } from "./MetricSqlSection";
 import { type MetricsFilter, MetricsPage } from "./MetricsPage";
 
 function renderMetrics(start: { status?: MetricsFilter; metric?: string; env?: string } = {}) {
@@ -19,6 +22,7 @@ function renderMetrics(start: { status?: MetricsFilter; metric?: string; env?: s
   function Screen() {
     const [status, setStatus] = useState<MetricsFilter>(start.status ?? "all");
     const [metric, setMetric] = useState<string | null>(start.metric ?? null);
+    const [sql, setSql] = useState<MetricSqlChoice>({ grain: "month", split: null });
     return (
       <MetricsPage
         workspace="acme-data"
@@ -27,7 +31,14 @@ function renderMetrics(start: { status?: MetricsFilter; metric?: string; env?: s
         status={status}
         q=""
         metric={metric}
+        sql={sql}
         onSearch={(p) => {
+          const { grain, split } = p;
+          if (grain || split !== undefined)
+            setSql((s) => ({
+              grain: grain ?? s.grain,
+              split: split === undefined ? s.split : split,
+            }));
           if (p.status) setStatus(p.status);
           if ("metric" in p) setMetric(p.metric ?? null);
         }}
@@ -133,5 +144,90 @@ describe("MetricsPage", () => {
       await within(panel).findByText(/^Asked \d+ times in the last 7 days\.$/),
     ).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Claude Code" })).toBeInTheDocument();
+  });
+
+  it("shows a metric's SQL, for another period or split by a column", async () => {
+    const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
+    renderMetrics({ metric: "gross_sales" });
+    const panel = await screen.findByRole("dialog", { name: "Gross sales" });
+    const sql = () => panel.querySelector("pre")?.textContent ?? "";
+    expect(await within(panel).findByText(/starfield has not run it\./)).toHaveTextContent(
+      "Snowflake SQL, from the definitions in run #4812. starfield has not run it.",
+    );
+    expect(sql()).toContain("DATE_TRUNC('month', order_date) AS metric_time__month");
+
+    await user.click(within(panel).getByRole("button", { name: "One row per Month" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "One total" }));
+    await waitFor(() => expect(sql()).not.toContain("DATE_TRUNC"));
+
+    // A split that joins a model with a problem says so, and that agents do not get this one.
+    await user.click(within(panel).getByRole("button", { name: "Split by Nothing" }));
+    expect((await screen.findAllByRole("menuitemradio")).map((i) => i.textContent)).toEqual([
+      "Nothing",
+      "first_ordercustomers",
+      "statusorders",
+    ]);
+    await user.click(screen.getByRole("menuitemradio", { name: /first_order/ }));
+    await waitFor(() => expect(sql()).toContain("analytics.marts.customers"));
+    expect(within(panel).getByText(/^This split also reads/)).toHaveTextContent(
+      "This split also reads customers, which is Broken: customers does not compile.",
+    );
+    expect(within(panel).getByText(/^Agents do not get this SQL/)).toHaveTextContent(
+      "Agents do not get this SQL while customers is Broken.",
+    );
+  });
+
+  it("shows the SQL of a metric that is held back from agents, and cuts a long one", async () => {
+    const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
+    renderMetrics({ metric: "new_customers" });
+    const held = await screen.findByRole("dialog", { name: "New customers" });
+    expect(await within(held).findByText(/^Agents do not get this SQL/)).toHaveTextContent(
+      "while the metric is Broken.",
+    );
+    expect(held.querySelector("pre")).toHaveTextContent("COUNT(DISTINCT customer_id)");
+    // Its own date is all it has, and "one row per" splits by that.
+    expect(within(held).queryByText("Split by", { selector: "span" })).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByText("average_order"));
+    const long = await screen.findByRole("dialog", { name: "Average order" });
+    const more = await within(long).findByRole("button", { name: /^Show all \d+ lines$/ });
+    expect(long.querySelector("pre")?.textContent?.split("\n")).toHaveLength(12);
+    await user.click(more);
+    expect(long.querySelector("pre")).toHaveTextContent(/\) subq_5$/);
+    expect(more).not.toBeInTheDocument();
+  });
+
+  it("says why there is no SQL, and the rest of the panel still works", async () => {
+    const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
+    renderMetrics({ env: "staging", metric: "gross_sales" });
+    const panel = await screen.findByRole("dialog", { name: "Gross sales" });
+    expect(await within(panel).findByText("No SQL for Staging yet")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /^One row per/ })).not.toBeInTheDocument();
+    cleanup();
+
+    renderMetrics({ env: "CI", metric: "gross_sales" });
+    const ci = await screen.findByRole("dialog", { name: "Gross sales" });
+    expect(await within(ci).findByText("No SQL in CI")).toBeInTheDocument();
+    expect(within(ci).getByText(/Switch to Production or Staging/)).toBeInTheDocument();
+    cleanup();
+
+    let down = true;
+    server.use(
+      http.get("/api/workspaces/:workspace/projects/:project/metrics/:metric/sql", () => {
+        const answer = fx.metricPanelSql("gross_sales", { env: "prod", grain: "month" });
+        const missing = { reason: "unavailable", detail: "Busy.", elsewhere: [] };
+        return HttpResponse.json(down ? { ...answer, sql: null, splits: [], missing } : answer);
+      }),
+    );
+    renderMetrics({ metric: "gross_sales" });
+    const busy = await screen.findByRole("dialog", { name: "Gross sales" });
+    expect(
+      await within(busy).findByText("starfield could not write the SQL just now"),
+    ).toBeInTheDocument();
+    expect(within(busy).getByText("sum(amount)")).toBeInTheDocument();
+    down = false;
+    await user.click(within(busy).getByRole("button", { name: "Try again" }));
+    expect(await within(busy).findByText(/starfield has not run it\./)).toBeInTheDocument();
   });
 });

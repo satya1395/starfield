@@ -13,6 +13,7 @@ import {
   JobAction,
   JobInput,
   MembersAction,
+  MetricPanelSqlQuery,
   NewProjectInput,
   ProjectSettingsAction,
   RepositorySettings,
@@ -274,6 +275,14 @@ export const handlers = [
         String(params.metric),
         new URL(request.url).searchParams.get("env") ?? "prod",
       );
+      return d ? HttpResponse.json(d) : notFound("Metric not found");
+    },
+  ),
+  http.get(
+    "/api/workspaces/:workspace/projects/:project/metrics/:metric/sql",
+    ({ params, request }) => {
+      const q = MetricPanelSqlQuery.parse(Object.fromEntries(new URL(request.url).searchParams));
+      const d = fx.metricPanelSql(String(params.metric), q);
       return d ? HttpResponse.json(d) : notFound("Metric not found");
     },
   ),

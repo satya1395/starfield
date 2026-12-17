@@ -1,6 +1,6 @@
 # Giving an agent a metric's number
 
-Status: agreed 2026-12-17. `metric_sql` is built; the SQL on a metric's page is next.
+Status: agreed 2026-12-17. `metric_sql` and the SQL on a metric's page are built.
 
 An agent asks for a metric, for example gross sales by month. This decides what starfield gives it.
 
@@ -115,7 +115,9 @@ Draft as metric compares two numbers, so it also runs inside an Ask session.
 
 1. **`metric_sql`** over MCP and in the API: runs upload `semantic_manifest.json`, the compile
    process, the health and the rule, and the question log.
-2. **The SQL on a metric's page** in the console, which milestone 7 lists.
+2. **The SQL on a metric's page** in the console, which milestone 7 lists. A person picks the period
+   and one column to split by, and sees the SQL whatever the metric's health, with a note when agents
+   do not get it. Looking at it is not logged as an agent's question.
 
 ## Considered and dropped
 
