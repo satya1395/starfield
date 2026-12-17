@@ -79,10 +79,11 @@ jobs:
       - name: Count tests per package
         id: counts
         if: always() && steps.test.outcome != 'skipped'
+        # -a: the log can hold bytes that are not text, and without it grep stops printing there.
         run: |
           {
             echo 'table<<EOF'
-            sed 's/\x1b\[[0-9;]*m//g' test.log | grep -E ':test:\s+Tests\s' \
+            sed 's/\x1b\[[0-9;]*m//g' test.log | grep -aE ':test:\s+Tests\s' \
               | sed -E 's/^@starfield\/([a-z]+):test:\s+Tests\s+(.*)$/| \1 | \2 |/'
             echo EOF
           } >> "$GITHUB_OUTPUT"

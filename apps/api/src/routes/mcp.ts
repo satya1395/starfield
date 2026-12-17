@@ -12,6 +12,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { withTenant } from "../db";
 import { env } from "../env";
+import { countCall } from "../lib/agentLimit";
 import { recordAgentCall } from "../lib/agentLog";
 import { readAgentRule } from "../lib/agentReads";
 import {
@@ -325,8 +326,15 @@ export const mcpRoutes = newRouter<TokenVars>()
             ],
           });
         case "tools/call": {
-          // Every outcome is recorded here, failures included, so the log holds every call.
+          // Every outcome is recorded here, failures included, so the log holds every call that
+          // is answered. Over the limit, `countCall` records one a minute.
           const name = String(msg.params?.name ?? "");
+          // A tool error, not HTTP 429: clients hand it to the model, which is the one to wait.
+          const over = await countCall(c.var, "MCP", name);
+          if (over)
+            return result(
+              toolResult({ error: over.message, retryAfterSeconds: over.retryAfterSeconds }, true),
+            );
           const failed = (detail: string): Asked => ({ outcome: "error", detail });
           try {
             const answer = await callTool(c, name, msg.params?.arguments);

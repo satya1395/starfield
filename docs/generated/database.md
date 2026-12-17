@@ -326,6 +326,8 @@ Unique: alert_rules_project_slug_idx
 | hash | text |  | `` |  |
 | scope | text |  |  |  |
 | last_used_at | timestamp with time zone | null |  |  |
+| window_started_at | timestamp with time zone | null |  |  |
+| window_calls | integer |  | `0` |  |
 | expires_at | timestamp with time zone | null |  |  |
 | client | text | null |  |  |
 | created_by_user_id | uuid | null |  | users.id (on delete set null) |

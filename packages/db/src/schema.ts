@@ -785,6 +785,9 @@ export const apiTokens = pgTable(
     /** One or more scopes, space-separated (`metrics:read models:read`); see contracts. */
     scope: text("scope").notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    /** The current minute of calls and how many it holds, for the limit on agents. */
+    windowStartedAt: timestamp("window_started_at", { withTimezone: true }),
+    windowCalls: integer("window_calls").notNull().default(0),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     /** For agent tokens: where the agent runs (claude_code, cursor, other); null for others. */
     client: text("client"),

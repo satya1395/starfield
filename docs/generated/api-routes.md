@@ -75,7 +75,7 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| POST | [`/api/metrics/sql`](../../apps/api/src/routes/metricSql.ts#L11) |  |
+| POST | [`/api/metrics/sql`](../../apps/api/src/routes/metricSql.ts#L12) |  |
 
 ## [routes/models.ts](../../apps/api/src/routes/models.ts)
 
