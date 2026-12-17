@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -8,7 +8,7 @@ import {
   type MetricSql,
   RUNNER_PROTOCOL_CURRENT,
 } from "@starfield/contracts";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
@@ -1059,6 +1059,12 @@ describe("API tokens and the MCP server", () => {
       }),
     );
     expect(results.status).toBe(200);
+    /** The project's manifest, with its tables in another schema than the fixture's. */
+    const manifestIn = (where: string) =>
+      fixture.replace(/\\"acme\\"\.\\"main\\"\.\\"(\w+)\\"/g, `${where}.$1`);
+    expect((await defines("/artifacts/manifest.json", manifestIn("analytics.marts"))).status).toBe(
+      200,
+    );
     const stored = await defines(
       "/artifacts/semantic_manifest.json",
       readFileSync(
@@ -1129,40 +1135,56 @@ describe("API tokens and the MCP server", () => {
       "metric_sql gross_sales, new_customers in Production: failed_test; old_data",
     );
 
-    // A table that is no known model's here is named, not passed over.
+    // Which model a table is comes from the same run as the SQL. A later run that is still going
+    // has moved customers to another schema, and then renamed it: the answer stays what it was.
     const byCustomer = { metrics: ["gross_sales"], dimensions: ["customer__first_order__month"] };
-    const tables = (model: string, value: Record<string, string>) =>
+    const going = await heldRun(91);
+    const moved = await going("/artifacts/manifest.json", manifestIn("analytics.gold"));
+    expect(moved.status).toBe(200);
+    const during = await sqlOf(byCustomer);
+    expect(during.sql).toBe(joined.sql);
+    expect(during.metrics[0]?.health).toEqual(joined.metrics[0]?.health);
+    expect(during.unchecked).toEqual([]);
+    const rename = (from: string, to: string) =>
       db
         .update(schema.models)
-        .set({ tables: value })
-        .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, model)));
-    const [customers] = await db
-      .select({ tables: schema.models.tables })
-      .from(schema.models)
-      .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, "customers")));
-    expect(customers?.tables).toEqual({ [ids.prod]: "analytics.marts.customers" });
-    await tables("customers", { [randomUUID()]: "analytics.marts.customers" });
+        .set({ name: to, uniqueId: `model.acme_analytics.${to}` })
+        .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, from)));
+    await rename("customers", "dim_customers");
+    const renamed = await sqlOf(byCustomer);
+    expect(renamed.metrics[0]?.health.state).toBe("old_data");
+    expect(renamed.unchecked).toEqual([]);
+    await rename("dim_customers", "customers");
+
+    // A table the run's manifest does not know is named, and with no table list there is no SQL.
+    const ofRun = and(
+      eq(schema.artifacts.workspaceId, ids.workspace),
+      eq(schema.artifacts.name, "manifest.json"),
+      inArray(
+        schema.artifacts.runId,
+        db
+          .select({ id: schema.runs.id })
+          .from(schema.runs)
+          .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, 90))),
+      ),
+    );
+    const [listed] = await db
+      .select({ tables: schema.artifacts.tables })
+      .from(schema.artifacts)
+      .where(ofRun);
+    expect(listed?.tables).toEqual({
+      "analytics.marts.customers": "model.acme_analytics.customers",
+      "analytics.marts.orders": "model.acme_analytics.orders",
+    });
+    const setTables = (tables: Record<string, string> | null) =>
+      db.update(schema.artifacts).set({ tables }).where(ofRun);
+    await setTables({ "analytics.marts.orders": "model.acme_analytics.orders" });
     const unknown = await sqlOf(byCustomer);
     expect(unknown.unchecked).toEqual(["analytics.marts.customers"]);
     expect(unknown.instructions).toContain("no build of analytics.marts.customers on record");
-    await tables("customers", customers?.tables ?? {});
-
-    // A table of the same name in another schema is another model's. It was never built, so
-    // counting it would make the metric Broken and hold it back.
-    const [crm] = await db
-      .insert(schema.models)
-      .values({
-        workspaceId: ids.workspace,
-        projectId: ids.project,
-        name: "crm_customers",
-        uniqueId: "model.acme_analytics.crm_customers",
-        tables: { [ids.prod]: "analytics.crm.customers" },
-      })
-      .returning({ id: schema.models.id });
-    const shared = await sqlOf(byCustomer);
-    expect(shared.metrics[0]?.health).toEqual(joined.metrics[0]?.health);
-    expect(shared.unchecked).toEqual([]);
-    await db.delete(schema.models).where(eq(schema.models.id, crm?.id as string));
+    await setTables(null);
+    expect(await errorOf(byCustomer)).toContain("could not read the manifest of run #90");
+    await setTables(listed?.tables ?? null);
 
     // Held back: by its own state, and by that of a table it joins.
     const broken = await sqlOf({ metrics: ["gross_sales"], environment: "staging" });

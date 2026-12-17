@@ -8,6 +8,7 @@ import {
   metricHealth,
   type NodeState,
   parseMetrics,
+  semanticTables,
   type TestState,
 } from "./metricLayer";
 
@@ -81,6 +82,40 @@ describe("parseMetrics", () => {
 });
 
 // raw_orders (seed) → stg_orders → orders ← stg_payments
+describe("semanticTables", () => {
+  it("names the model behind each table a metric can read, and never a source", () => {
+    const model = (name: string, more: object = {}) => ({
+      resource_type: "model",
+      name,
+      relation_name: `"db"."marts"."${name}"`,
+      ...more,
+    });
+    const on = (name: string) => ({
+      node_relation: { relation_name: `"db"."marts"."${name}"` },
+      depends_on: { nodes: [`model.p.${name}`] },
+    });
+    const tables = semanticTables({
+      nodes: {
+        "model.p.orders": model("orders"),
+        "model.p.days": model("days", { time_spine: { standard_granularity_column: "d" } }),
+        "model.p.metricflow_time_spine": model("metricflow_time_spine"),
+        "model.p.unused": model("unused"),
+      },
+      // Another project reads the same table as a source, under another name.
+      sources: {
+        "source.p.shop.sales": { name: "sales", relation_name: '"db"."marts"."orders"' },
+      },
+      semantic_models: { "semantic_model.p.orders": on("orders") },
+    });
+    expect(tables).toEqual({
+      '"db"."marts"."orders"': "model.p.orders",
+      '"db"."marts"."days"': "model.p.days",
+      '"db"."marts"."metricflow_time_spine"': "model.p.metricflow_time_spine",
+    });
+    expect(semanticTables({})).toEqual({});
+  });
+});
+
 const node = (name: string, upstream: string[] = [], kind: GraphNode["kind"] = "model") => ({
   uniqueId: `${kind}.acme.${name}`,
   name,

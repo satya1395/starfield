@@ -76,6 +76,27 @@ function ownerOf(node: Json): string {
   return str(obj(obj(node.config).meta).owner) || str(obj(node.meta).owner) || str(node.group);
 }
 
+/**
+ * The tables the project's metrics can read, by full name, with the model that builds each: one per
+ * semantic model, and the time spines (marked in their config, or by dbt's older fixed name).
+ */
+export function semanticTables(manifestJson: unknown): Record<string, string> {
+  const manifest = obj(manifestJson);
+  const tables: Record<string, string> = {};
+  for (const [uniqueId, value] of Object.entries(obj(manifest.nodes))) {
+    const node = obj(value);
+    const spine = node.time_spine || str(node.name) === "metricflow_time_spine";
+    if (spine && str(node.relation_name)) tables[str(node.relation_name)] = uniqueId;
+  }
+  for (const value of Object.values(obj(manifest.semantic_models))) {
+    const sm = obj(value);
+    const table = str(obj(sm.node_relation).relation_name);
+    const model = strings(obj(sm.depends_on).nodes).find((n) => !n.startsWith("source."));
+    if (table && model) tables[table] = model;
+  }
+  return tables;
+}
+
 /** Reads the semantic models and metrics of a manifest. A manifest without them has no metrics. */
 export function parseMetrics(manifestJson: unknown): ParsedMetric[] {
   const manifest = obj(manifestJson);
@@ -269,8 +290,6 @@ export interface GraphNode {
   kind: NodeKind;
   materialization: string;
   upstream: string[];
-  /** Environment ID → the node's full table name there. */
-  tables?: Record<string, string>;
 }
 
 /** A node's latest result in the environment, and its latest successful one. */

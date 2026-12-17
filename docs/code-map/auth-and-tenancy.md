@@ -170,15 +170,16 @@ sequenceDiagram
       `AGENT`, source `MCP`, actor `API token <name>`. The same call writes an `agent_questions` row (tool, metric,
       `subject` for a model or run tool, environment, the health or outcome it was told, whether it carried a warning; the token's name is copied so a
       revoked agent's questions keep it).
-    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L171) answers it for MCP and for
+    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L183) answers it for MCP and for
       [`POST /api/metrics/sql`](../../apps/api/src/routes/metricSql.ts#L1) (same token, log source `API`). It finds the
       environment's newest `semantic_manifest.json` from a finished run, has
       [`lib/metricCompiler.ts`](../../apps/api/src/lib/metricCompiler.ts#L1) compile the request in a child process
       ([`metric-compiler/compiler.py`](../../apps/api/metric-compiler/compiler.py#L1), dbt's MetricFlow), and returns
       the SQL. starfield never runs it. Health covers every table the SQL reads for each metric, joined
-      dimensions and the time spine included: the compiler reports the tables, and `models.tables`
-      (environment → the model's full table name there, stored when a run uploads its `manifest.json`) says which model
-      each one is; a table that is none is named in `unchecked`. A metric held back leaves the request with no SQL. One question row per metric, with
+      dimensions and the time spine included: the compiler reports the tables, and `artifacts.tables`
+      on the same run's `manifest.json` says which model each one is ([`semanticTables`](../../apps/api/src/lib/metricLayer.ts#L83),
+      stored at upload). It is the run's own list, so a later run that is still going changes nothing; a table it does
+      not have is named in `unchecked`. A metric held back leaves the request with no SQL. One question row per metric, with
       the SQL in `agent_questions.sql`. Why: [design](../design/query-metric.md).
     - *The rule for unhealthy metrics.* `projects.agent_rule` (null: the defaults in contracts'
       `DEFAULT_AGENT_RULE`) says, per state, whether agents get a metric with a warning or have it
@@ -253,7 +254,7 @@ These handlers in [`onboardingRoutes`](../../apps/api/src/routes/onboarding.ts#L
 | [`memberships`](../../packages/db/src/schema.ts#L125) | RLS | `role` ([`workspace_role`](../../packages/db/src/schema.ts#L22): owner, admin, member, service), `identity`, `groups` jsonb, `deprovisioned_at`; unique per workspace+user |
 | [`project_grants`](../../packages/db/src/schema.ts#L241) | RLS | `role` ([`project_role`](../../packages/db/src/schema.ts#L23): admin, developer, viewer); exactly one of `user_id` / `group_name` |
 | [`invites`](../../packages/db/src/schema.ts#L846) | RLS | `token` (unique), `email`, `role` (plain text), `grants` jsonb, `expires_at`, `accepted_at`, `declined_at` |
-| [`usage_records`](../../packages/db/src/schema.ts#L1034) | RLS | billed minutes per run, unique on `run_id` |
+| [`usage_records`](../../packages/db/src/schema.ts#L1037) | RLS | billed minutes per run, unique on `run_id` |
 | `runs`, `connection_tests` | RLS | `runner_token_hash`, `runner_token_expires_at` |
 
 **Database roles.** The owner (`DATABASE_URL`) bypasses RLS and backs the system pool; `starfield_app`

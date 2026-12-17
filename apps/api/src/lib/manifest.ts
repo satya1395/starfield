@@ -32,8 +32,6 @@ export interface ManifestNode {
   folder: string;
   materialization: string;
   schema: string;
-  /** dbt's `relation_name`: the full table name in the run's environment; "" when it has none. */
-  table: string;
   description: string;
   owner: string;
   tags: string[];
@@ -226,7 +224,6 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
           ? "source"
           : str(config.materialized) || (kind === "seed" ? "seed" : "view"),
       schema: str(node.schema),
-      table: str(node.relation_name),
       description: str(node.description),
       owner: ownerOf(node),
       tags: [...new Set([...strings(node.tags), ...strings(config.tags)])],
@@ -297,8 +294,6 @@ export function parseManifest(manifestJson: unknown, catalogJson?: unknown): Par
 export async function ingestManifest(opts: {
   workspaceId: string;
   projectId: string;
-  /** The environment whose run wrote the manifest: tables have another name in each. */
-  environmentId: string;
   parsed: ParsedManifest;
   authoritative: boolean;
 }): Promise<{ upserted: number; removed: number }> {
@@ -335,7 +330,6 @@ export async function ingestManifest(opts: {
         uniqueId: n.uniqueId,
         description: n.description,
         schema: n.schema,
-        tables: n.table ? { [opts.environmentId]: n.table } : {},
         tags: n.tags,
         owner: n.owner,
         columns: n.columns,
@@ -357,7 +351,6 @@ export async function ingestManifest(opts: {
         uniqueId: excluded("unique_id"),
         description: excluded("description"),
         schema: excluded("schema"),
-        tables: sql`${schema.models.tables} || excluded.tables`,
         tags: excluded("tags"),
         owner: excluded("owner"),
         columns: excluded("columns"),

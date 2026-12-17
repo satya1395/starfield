@@ -67,14 +67,14 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
    run of the same pull request is ahead of it ([`waitsForPullRequest`](../../apps/api/src/lib/runQueue.ts#L11)), since
    both build one schema; the relaunch sweep skips it too. Claim uses the system pool,
    outside any tenant scope.
-5. **Build the spec.** [`buildSpec`](../../apps/api/src/routes/runner.ts#L413) loads the run's rows, refuses a project
+5. **Build the spec.** [`buildSpec`](../../apps/api/src/routes/runner.ts#L425) loads the run's rows, refuses a project
    removed from its GitHub installation, mints a clone token ([`cloneToken`](../../apps/api/src/lib/github.ts#L223)),
    resolves the profile ([`profileFor`](../../apps/api/src/lib/secrets.ts#L141)) and the dbt line
    (`job.dbtVersion ?? project.dbtVersion`, [`asDbtLine`](../../packages/contracts/src/index.ts#L44)). Only then does it
    write `started_at`, `runner_token_hash`, `runner_token_expires_at` (24 h) and `dbt_version`, call
    [`startCheck`](../../apps/api/src/lib/checkRuns.ts#L102) and return
    [`RunSpec`](../../packages/contracts/src/index.ts#L2698). On any throw,
-   [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L375) fails the run (`Could not start: …`, metric
+   [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L387) fails the run (`Could not start: …`, metric
    `RunCouldNotStart`) and the loop tries the next queued run, at most 5 per request, then 204.
 6. **Switch to the run token.** [`ApiClient.for_work`](../../apps/runner/starfield_runner/api.py#L30) sends
    `spec.runToken`. [`requireRunToken`](../../apps/api/src/routes/runner.ts#L102) guards `/api/runner/runs/:id/*`: it
@@ -93,7 +93,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
    [`StepError`](../../apps/runner/starfield_runner/executor.py#L32).
    [`_write_profile`](../../apps/runner/starfield_runner/executor.py#L260) writes `profiles.yml` under the profile name
    in `dbt_project.yml`; [`_fetch_defer_state`](../../apps/runner/starfield_runner/executor.py#L220) downloads the
-   production manifest from [`defer-manifest`](../../apps/api/src/routes/runner.ts#L537) for deferred jobs.
+   production manifest from [`defer-manifest`](../../apps/api/src/routes/runner.ts#L549) for deferred jobs.
 9. **Run dbt.** [`run_dbt`](../../apps/runner/starfield_runner/executor.py#L334) rejects commands not starting with
    `dbt`, uses [`dbt_binary`](../../apps/runner/starfield_runner/dbt_lines.py#L45) (`/opt/dbt/<line>/bin/dbt`, then
    `/opt/dbt/default`, then PATH) and appends `--log-format json --target <env slug>`, plus `--threads` for
@@ -116,15 +116,16 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     [`POST artifacts`](../../apps/api/src/routes/runner.ts#L748):
     [`artifactStore`](../../apps/api/src/lib/artifacts.ts#L98) (S3 if `ARTIFACTS_BUCKET`, else `ARTIFACTS_DIR`) at
     [`artifactKey`](../../apps/api/src/lib/artifacts.ts#L106) `<workspaceId>/<runId>/<name>`, upserted on (run_id, name).
-    `semantic_manifest.json` (dbt's metric definitions) is only stored; `metric_sql` compiles from it later.
+    `semantic_manifest.json` (dbt's metric definitions) is only stored; `metric_sql` compiles from it later, with the
+    tables and their models that parsing the run's `manifest.json` leaves in `artifacts.tables`.
     `manifest.json`/`catalog.json` go through [`ingestGraphArtifact`](../../apps/api/src/routes/runner.ts#L272) →
-    [`parseManifest`](../../apps/api/src/lib/manifest.ts#L159) →
-    [`ingestManifest`](../../apps/api/src/lib/manifest.ts#L297) when the environment `contributes_to_lineage`; only
+    [`parseManifest`](../../apps/api/src/lib/manifest.ts#L157) →
+    [`ingestManifest`](../../apps/api/src/lib/manifest.ts#L294) when the environment `contributes_to_lineage`; only
     production deletes model rows ([`runEnvironment`](../../apps/api/src/routes/runner.ts#L234)). The same
-    manifest's semantic layer goes through [`parseMetrics`](../../apps/api/src/lib/metricLayer.ts#L80) →
-    [`ingestMetrics`](../../apps/api/src/lib/metricLayer.ts#L204) into `metrics`, under the same rules. A metric's
+    manifest's semantic layer goes through [`parseMetrics`](../../apps/api/src/lib/metricLayer.ts#L101) →
+    [`ingestMetrics`](../../apps/api/src/lib/metricLayer.ts#L225) into `metrics`, under the same rules. A metric's
     health is not stored: [`lib/metricReads.ts`](../../apps/api/src/lib/metricReads.ts#L1), used by the Metrics routes and the MCP server, works it out on each read
-    with [`metricHealth`](../../apps/api/src/lib/metricLayer.ts#L337), from the scoped environment's latest
+    with [`metricHealth`](../../apps/api/src/lib/metricLayer.ts#L357), from the scoped environment's latest
     `run_results` for the models it is built on, everything upstream of them, and the tests on them, read through
     [`environmentState`](../../apps/api/src/lib/metricState.ts#L135). Its 14-run history replays the same results run
     by run, starting from the state before the first of those runs. Alert evaluation reads health the same way
@@ -152,7 +153,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     [`recordLastBuilds`](../../apps/api/src/lib/finalizeRun.ts#L15) (`models.last_*`, lineage environments only, and
     only when the run recorded build results), [`recordRunUsage`](../../apps/api/src/lib/plan.ts#L199) and
     [`scheduleAlertEvaluation`](../../apps/api/src/alerts/evaluate.ts#L73) (after commit). Its other callers are
-    [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L375) (with `couldNotStart`, and `durationMs: null` so
+    [`failUnstartableRun`](../../apps/api/src/routes/runner.ts#L387) (with `couldNotStart`, and `durationMs: null` so
     nothing is billed), [`closeLostRun`](../../apps/api/src/scheduler/index.ts#L166) and the cancel of an unclaimed run
     in [`runs.ts`](../../apps/api/src/routes/runs.ts#L927).
 14. **Sweep.** [`tick`](../../apps/api/src/scheduler/index.ts#L69) (30 s, advisory lock) runs
@@ -170,7 +171,7 @@ A re-run does not restart any of this: it goes back to the top as a *new* queued
     [`useRunStatus`](../../apps/web/src/lib/api/queries.ts#L315) at 1 s and refetches everything on the terminal
     transition, and tails [`stepLogsQuery`](../../apps/web/src/lib/api/queries.ts#L344) with a `since` cursor at 700 ms.
     The failure banner body is the failed step's last ERROR line, else its `sub`, else `runs.result`. Tabs read
-    `run_results`; downloads go through [`streamArtifact`](../../apps/api/src/routes/runner.ts#L1099). The Sources tab
+    `run_results`; downloads go through [`streamArtifact`](../../apps/api/src/routes/runner.ts#L1112). The Sources tab
     shows dbt's own freshness age (`run_results.freshness_minutes`), falling back to `max_loaded_at` and then to the
     status plus when the check ran. See [web-app.md](web-app.md).
 16. **Re-run.** [`POST actions`](../../apps/api/src/routes/runs.ts#L836) with `rerun_all`, `rerun_from_failure` or
@@ -218,7 +219,7 @@ Steps: `pending → run → pass | fail | cancel`, or `pending → skip`.
 
 | Defined in | Symbols |
 |---|---|
-| Tables | [`runs`](../../packages/db/src/schema.ts#L343), [`runSteps`](../../packages/db/src/schema.ts#L418), [`runLogs`](../../packages/db/src/schema.ts#L439), [`runResults`](../../packages/db/src/schema.ts#L986), [`artifacts`](../../packages/db/src/schema.ts#L1012), [`usageRecords`](../../packages/db/src/schema.ts#L1033), [`connectionTests`](../../packages/db/src/schema.ts#L1051) |
+| Tables | [`runs`](../../packages/db/src/schema.ts#L343), [`runSteps`](../../packages/db/src/schema.ts#L418), [`runLogs`](../../packages/db/src/schema.ts#L439), [`runResults`](../../packages/db/src/schema.ts#L984), [`artifacts`](../../packages/db/src/schema.ts#L1012), [`usageRecords`](../../packages/db/src/schema.ts#L1036), [`connectionTests`](../../packages/db/src/schema.ts#L1054) |
 | Wire types | [`RunnerClaimRequest`](../../packages/contracts/src/index.ts#L2692), [`RunSpec`](../../packages/contracts/src/index.ts#L2698), [`RunnerStepUpdate`](../../packages/contracts/src/index.ts#L2759), [`RunnerLogBatch`](../../packages/contracts/src/index.ts#L2768), [`RunnerResultsBatch`](../../packages/contracts/src/index.ts#L2782), [`RunnerFinish`](../../packages/contracts/src/index.ts#L2814), [`RunnerHeartbeat`](../../packages/contracts/src/index.ts#L2832), [`ConnectionTestSpec`](../../packages/contracts/src/index.ts#L2821) |
 | Protocol versions | [`RUNNER_PROTOCOLS`](../../packages/contracts/src/index.ts#L2687) (API serves), [`PROTOCOL`](../../apps/runner/starfield_runner/api.py#L12) (runner sends); history in [SECURITY.md](../SECURITY.md#runner-protocol-versions-served) |
 

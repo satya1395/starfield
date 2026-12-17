@@ -344,6 +344,7 @@ Unique: api_tokens_hash_idx
 | size | integer |  | `0` |  |
 | storage_key | text |  |  |  |
 | content_type | text |  | `application/octet-stream` |  |
+| tables | jsonb | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |
 
 Unique: artifacts_run_name_idx
@@ -628,7 +629,6 @@ Unique: metrics_project_name_idx
 | has_tests | boolean |  | `true` |  |
 | suggested_tests | jsonb |  | yes |  |
 | unique_id | text |  | `` |  |
-| tables | jsonb |  | yes |  |
 | description | text |  | `` |  |
 | schema | text |  | `` |  |
 | tags | jsonb |  | yes |  |

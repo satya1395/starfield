@@ -1,5 +1,5 @@
 {
-  "id": "795b7250-9916-4455-b1a5-9c627a484195",
+  "id": "eed09a59-fc6c-4bc8-9781-9a86382264e2",
   "prevId": "19235a56-7214-41fc-9cf6-a8a4d4f67062",
   "version": "7",
   "dialect": "postgresql",
@@ -809,6 +809,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'application/octet-stream'"
+        },
+        "tables": {
+          "name": "tables",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -2953,13 +2959,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "''"
-        },
-        "tables": {
-          "name": "tables",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
         },
         "description": {
           "name": "description",

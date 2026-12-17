@@ -27,7 +27,7 @@ import { finalizeRun } from "../lib/finalizeRun";
 import { cloneToken } from "../lib/github";
 import { badRequest, notFound, unauthorized, upgradeRequired } from "../lib/http";
 import { ingestManifest, type ParsedManifest, parseManifest } from "../lib/manifest";
-import { ingestMetrics, parseMetrics } from "../lib/metricLayer";
+import { ingestMetrics, parseMetrics, semanticTables } from "../lib/metricLayer";
 import { metric } from "../lib/metrics";
 import { defineRoute, newRouter } from "../lib/openapi";
 import { waitsForPullRequest } from "../lib/runQueue";
@@ -289,7 +289,6 @@ async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
       const result = await ingestManifest({
         workspaceId: run.workspaceId,
         projectId: run.projectId,
-        environmentId: run.environmentId,
         parsed,
         authoritative: environment.authoritative,
       });
@@ -307,6 +306,18 @@ async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
         if (metrics.upserted || metrics.removed)
           console.log(
             `[runner] run ${run.number}: ${metrics.upserted} metrics (${metrics.removed} removed)`,
+          );
+        // Kept with this run's file. The model rows follow the latest upload, which may be of a
+        // run that is still going, while `metric_sql` compiles from a finished one.
+        await getDb()
+          .update(schema.artifacts)
+          .set({ tables: semanticTables(manifest) })
+          .where(
+            and(
+              eq(schema.artifacts.workspaceId, run.workspaceId),
+              eq(schema.artifacts.runId, run.id),
+              eq(schema.artifacts.name, name),
+            ),
           );
       }
     });
@@ -1018,7 +1029,8 @@ export const runnerRoutes = router
         })
         .onConflictDoUpdate({
           target: [schema.artifacts.runId, schema.artifacts.name],
-          set: { size, storageKey: key },
+          // Of the file that was there before, until this one is parsed.
+          set: { size, storageKey: key, tables: null },
         });
       await db
         .update(schema.runs)

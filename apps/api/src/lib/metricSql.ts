@@ -13,6 +13,7 @@ import {
   MetricSqlRequest,
 } from "@starfield/contracts";
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { getDb, schema, withTenant } from "../db";
 import { publicRunId } from "../routes/mappers";
 import { readAgentRule } from "./agentReads";
@@ -65,17 +66,28 @@ async function target(scope: Scope, slug: string) {
 
 /**
  * The newest semantic manifest in the environment, from a finished run: while a run is going, its
- * manifest can describe columns it has not built yet. It names the environment's own tables.
+ * manifest can describe columns it has not built yet. It names the environment's own tables, and
+ * `tables` says which model builds each, as that same run saw it.
  */
 async function newestManifest(scope: Scope, environmentId: string) {
+  const manifest = alias(schema.artifacts, "manifest");
   const [row] = await getDb()
     .select({
       key: schema.artifacts.storageKey,
       size: schema.artifacts.size,
       run: schema.runs.number,
+      tables: manifest.tables,
     })
     .from(schema.artifacts)
     .innerJoin(schema.runs, eq(schema.runs.id, schema.artifacts.runId))
+    .leftJoin(
+      manifest,
+      and(
+        eq(manifest.workspaceId, scope.workspaceId),
+        eq(manifest.runId, schema.artifacts.runId),
+        eq(manifest.name, "manifest.json"),
+      ),
+    )
     .where(
       and(
         eq(schema.artifacts.workspaceId, scope.workspaceId),
@@ -242,6 +254,11 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
     );
   if (manifest.size > MAX_MANIFEST_BYTES)
     throw failure("This project's semantic manifest is too large for starfield to compile from.");
+  const { tables } = manifest;
+  if (!tables)
+    throw failure(
+      `starfield could not read the manifest of run #${manifest.run}, so it cannot say whether the tables behind this are good. After the next build, ask again.`,
+    );
 
   const { environment: _, ...asked } = request;
   let compiled: CompiledMetric;
@@ -265,17 +282,29 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
 
   // Grouping or filtering by another model's dimension joins that model, and some metrics read
   // the time spine: the answer is only as good as those tables too.
-  const modelOf = new Map(
-    [...graph.values()].flatMap((n) => (n.tables?.[at.id] ? [[n.tables[at.id], n.uniqueId]] : [])),
-  );
   const unchecked = new Set<string>();
   const joined = new Map<string, string[]>();
   for (const m of metrics) {
     const extra: string[] = [];
     for (const table of compiled.reads[m.name] ?? []) {
-      const model = modelOf.get(table);
-      if (!model) unchecked.add(table);
-      else if (!m.models.includes(model)) extra.push(model);
+      const model = tables[table];
+      if (!model) {
+        unchecked.add(table);
+        continue;
+      }
+      // A run that is still going may have renamed or removed the model already. Its table is the
+      // one this SQL reads all the same, and its own builds are on record by name.
+      if (!graph.has(model)) {
+        const name = model.split(".")[2] ?? model;
+        graph.set(model, {
+          uniqueId: model,
+          name,
+          kind: "model",
+          materialization: "",
+          upstream: [],
+        });
+      }
+      if (!m.models.includes(model)) extra.push(model);
     }
     joined.set(m.name, extra);
   }

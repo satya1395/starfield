@@ -54,11 +54,7 @@ async function prepare() {
     .limit(1);
   if (!project) throw new Error("seed project acme-analytics is missing");
   const [run] = await db
-    .select({
-      id: schema.runs.id,
-      number: schema.runs.number,
-      environmentId: schema.runs.environmentId,
-    })
+    .select({ id: schema.runs.id, number: schema.runs.number })
     .from(schema.runs)
     .innerJoin(schema.environments, eq(schema.environments.id, schema.runs.environmentId))
     .where(
@@ -78,7 +74,6 @@ async function prepare() {
     const r = await ingestManifest({
       workspaceId: ws.id,
       projectId: project.id,
-      environmentId: run.environmentId,
       parsed,
       authoritative: true,
     });

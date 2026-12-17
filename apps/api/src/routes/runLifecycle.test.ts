@@ -635,46 +635,11 @@ describe("lineage", () => {
       ingestManifest({
         workspaceId: fx?.workspaceId ?? "",
         projectId: project.id,
-        environmentId: fx?.prod.id ?? "",
         parsed,
         authoritative: false,
       }),
     );
     expect(result.upserted).toBe(1);
-  });
-
-  it("keeps a model's table name in each environment", async () => {
-    if (!fx) return;
-    const { workspaceId, project, prod, preview } = fx;
-    const ingest = (environmentId: string, relation_name: string | null) =>
-      withTenant(workspaceId, () =>
-        ingestManifest({
-          workspaceId,
-          projectId: project.id,
-          environmentId,
-          parsed: parseManifest({
-            metadata: { dbt_version: "1.12.0" },
-            nodes: {
-              "model.p.fct_tables": { resource_type: "model", name: "fct_tables", relation_name },
-            },
-            sources: {},
-          }),
-          authoritative: false,
-        }),
-      );
-    await ingest(prod.id, '"db"."marts"."tables"');
-    await ingest(preview.id, '"db"."pr_1"."tables"');
-    await ingest(prod.id, '"db"."gold"."tables"');
-    // An ephemeral model has no table.
-    await ingest(preview.id, null);
-    const [row] = await getSystemDb()
-      .select({ tables: schema.models.tables })
-      .from(schema.models)
-      .where(and(eq(schema.models.projectId, project.id), eq(schema.models.name, "fct_tables")));
-    expect(row?.tables).toEqual({
-      [prod.id]: '"db"."gold"."tables"',
-      [preview.id]: '"db"."pr_1"."tables"',
-    });
   });
 });
 
