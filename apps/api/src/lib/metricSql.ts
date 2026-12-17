@@ -13,7 +13,7 @@ import {
   MetricSqlRequest,
 } from "@starfield/contracts";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { getDb, schema } from "../db";
+import { getDb, schema, withTenant } from "../db";
 import { publicRunId } from "../routes/mappers";
 import { readAgentRule } from "./agentReads";
 import {
@@ -24,7 +24,7 @@ import {
   type ToolContext,
   ToolError,
 } from "./agentTools";
-import { artifactText } from "./artifacts";
+import { artifactKey, artifactText } from "./artifacts";
 import {
   type CompiledMetric,
   CompileRefused,
@@ -73,6 +73,7 @@ async function newestManifest(scope: Scope, environmentId: string) {
       key: schema.artifacts.storageKey,
       size: schema.artifacts.size,
       run: schema.runs.number,
+      runId: schema.runs.id,
     })
     .from(schema.artifacts)
     .innerJoin(schema.runs, eq(schema.runs.id, schema.artifacts.runId))
@@ -89,6 +90,51 @@ async function newestManifest(scope: Scope, environmentId: string) {
     .orderBy(desc(schema.runs.number))
     .limit(1);
   return row;
+}
+
+/**
+ * Which model each table of a run is (`relation_name` → `unique_id`), from the run's manifest. A
+ * finished run's files do not change, so the last few are kept.
+ */
+const runTables = new Map<string, Promise<Map<string, string>>>();
+const KEEP_RUNS = 5;
+
+function tablesOfRun(workspaceId: string, runId: string): Promise<Map<string, string>> {
+  const key = artifactKey(workspaceId, runId, "manifest.json");
+  const read =
+    runTables.get(key) ??
+    artifactText(key).then((text) => {
+      const { nodes = {} } = JSON.parse(text ?? "{}") as {
+        nodes?: Record<string, { relation_name?: string | null }>;
+      };
+      return new Map(
+        Object.entries(nodes).flatMap(([id, n]) =>
+          n.relation_name ? [[n.relation_name, id]] : [],
+        ),
+      );
+    });
+  runTables.delete(key);
+  runTables.set(key, read);
+  read.catch(() => runTables.delete(key));
+  for (const oldest of [...runTables.keys()].slice(0, -KEEP_RUNS)) runTables.delete(oldest);
+  return read;
+}
+
+/**
+ * The model behind a table the SQL reads. Its alias says which, unless models in two schemas share
+ * one: then the run's manifest does, by the table's full name.
+ */
+async function modelOf(
+  table: { name: string; alias: string },
+  graph: Map<string, GraphNode>,
+  tables: () => Promise<Map<string, string>>,
+): Promise<string | undefined> {
+  const named = [...graph.values()].filter(
+    (n) => n.kind !== "source" && (n.alias || n.name) === table.alias,
+  );
+  if (named.length < 2) return named[0]?.uniqueId;
+  const id = (await tables()).get(table.name);
+  return named.find((n) => n.uniqueId === id)?.uniqueId;
 }
 
 /** The health of any set of models in the environment, read as the Metrics page reads it. */
@@ -112,12 +158,11 @@ function worse(own: MetricHealth, joined: MetricHealth): MetricHealth {
   return b < a || (a === b && older) ? { ...joined, lastBuild: own.lastBuild } : own;
 }
 
-export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Answer> {
-  const request = MetricSqlRequest.parse(args ?? {});
-  const names = [...new Set(request.metrics)];
+/** What the database says about the request: everything needed before compiling it. */
+async function readRequest(ctx: ToolContext, names: string[], environmentSlug: string) {
   const { project: p } = ctx;
   const scope = { workspaceId: p.workspaceId, projectId: p.id };
-  const environment = await environmentNamed(p, request.environment);
+  const environment = await environmentNamed(p, environmentSlug);
   const said = `metric_sql ${names.join(", ")} in ${environment.name}`;
   /** A failure about these metrics: what to do, and the question it is recorded as. */
   const failure = (message: string, outcome: Asked["outcome"] = "error") =>
@@ -157,7 +202,26 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
   const metrics = names.flatMap((n) => rows.filter((r) => r.name === n));
   const at = { id: where.id, name: environment.name };
   const ownModels = metrics.flatMap((m) => m.models);
-  const own = await healthReader(scope, at, graph, ownModels);
+  const [own, manifest] = await Promise.all([
+    healthReader(scope, at, graph, ownModels),
+    newestManifest(scope, where.id),
+  ]);
+  return { environment, said, failure, metrics, rule, graph, where, at, own, manifest };
+}
+
+/**
+ * Reads, compiles, then reads the health of the tables the SQL turned out to join. Each read is a
+ * tenant transaction of its own: compiling can wait its turn for seconds, and a transaction open
+ * meanwhile would hold a connection that other requests need. Call it outside `withTenant`.
+ */
+export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Answer> {
+  const request = MetricSqlRequest.parse(args ?? {});
+  const names = [...new Set(request.metrics)];
+  const { project: p } = ctx;
+  const scope = { workspaceId: p.workspaceId, projectId: p.id };
+  const inTenant = <T>(fn: () => Promise<T>) => withTenant(p.workspaceId, fn);
+  const { environment, said, failure, metrics, rule, graph, where, at, own, manifest } =
+    await inTenant(() => readRequest(ctx, names, request.environment));
 
   const answer = (
     health: Map<string, MetricHealth>,
@@ -218,7 +282,6 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
     throw failure(
       `${environment.name} builds branches, not the project's agreed metrics. Ask for an environment such as prod.`,
     );
-  const manifest = await newestManifest(scope, where.id);
   if (!manifest)
     throw failure(
       `No finished run in ${environment.name} has stored its metric definitions yet. After the next build, ask again.`,
@@ -226,6 +289,11 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
   if (manifest.size > MAX_MANIFEST_BYTES)
     throw failure("This project's semantic manifest is too large for starfield to compile from.");
 
+  /** Our own fault, and perhaps gone the next time: the reason goes to the log. */
+  const later = (e: unknown) => {
+    console.error(`[metric_sql] ${p.slug} run ${manifest.run}: ${(e as Error).message}`);
+    return failure("starfield could not write the SQL just now. Try again in a minute.");
+  };
   const { environment: _, ...asked } = request;
   let compiled: CompiledMetric;
   try {
@@ -242,31 +310,29 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
   } catch (e) {
     if (e instanceof CompileRefused) throw failure(e.message);
     if (!(e instanceof CompilerUnavailable)) throw e;
-    console.error(`[metric-compiler] ${p.slug} run ${manifest.run}: ${e.message}`);
-    throw failure("starfield could not write the SQL just now. Try again in a minute.");
+    throw later(e);
   }
 
   // Grouping or filtering by another model's dimension joins that model, and some metrics read
   // the time spine: the answer is only as good as those tables too.
-  const byTable = new Map<string, string[]>();
-  for (const n of graph.values()) {
-    if (n.kind === "source") continue;
-    const table = n.alias || n.name;
-    byTable.set(table, [...(byTable.get(table) ?? []), n.uniqueId]);
-  }
+  // Without this file the health of a table is not known, which is no reason to pass it over.
+  const tables = () =>
+    tablesOfRun(p.workspaceId, manifest.runId).catch((e) => {
+      throw later(e);
+    });
   const unchecked = new Set<string>();
-  const joined = new Map(
-    metrics.map((m) => [
-      m.name,
-      (compiled.reads[m.name] ?? []).flatMap((t) => {
-        const models = byTable.get(t.alias);
-        if (!models) unchecked.add(t.name);
-        return (models ?? []).filter((id) => !m.models.includes(id));
-      }),
-    ]),
-  );
+  const joined = new Map<string, string[]>();
+  for (const m of metrics) {
+    const extra: string[] = [];
+    for (const t of compiled.reads[m.name] ?? []) {
+      const model = await modelOf(t, graph, tables);
+      if (!model) unchecked.add(t.name);
+      else if (!m.models.includes(model)) extra.push(model);
+    }
+    joined.set(m.name, extra);
+  }
   const others = [...new Set([...joined.values()].flat())];
-  const other = others.length ? await healthReader(scope, at, graph, others) : own;
+  const other = others.length ? await inTenant(() => healthReader(scope, at, graph, others)) : own;
   const after = new Map(
     metrics.map((m) => {
       const h = before.get(m.name) as MetricHealth;

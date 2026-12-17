@@ -325,7 +325,7 @@ session cookie.
 - **Checked on every request.** The hash is looked up on the owner pool, the one read that finds
   the tenant. An unknown, expired or revoked token is refused with 401, and a token of another scope or for
   an archived project with 403. Within the MCP server, a tool outside the token's scopes is not listed and is
-  answered with the scope it needs. Everything after that runs in `withTenant` for the token's workspace, so RLS
+  answered with the scope it needs. Every read and write after that runs in `withTenant` for the token's workspace, so RLS
   fences it like a browser request. The token's project is the only one it can read.
 - **Revoking deletes the row**, so the next request fails; there is no cache.
 - **A token is not a user.** It has no membership or role behind it. A user removed from the

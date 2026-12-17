@@ -10,6 +10,7 @@ import {
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { withTenant } from "../db";
 import { env } from "../env";
 import { recordAgentCall } from "../lib/agentLog";
 import { readAgentRule } from "../lib/agentReads";
@@ -144,9 +145,20 @@ const record = (c: TokenContext, tool: string, text: string, asked: Asked | Aske
 
 const environmentNamed = (c: TokenContext, slug: string) => environmentOf(c.get("project"), slug);
 
-async function callTool(c: TokenContext, name: string, args: unknown): Promise<Answer> {
+const contextOf = (c: TokenContext) => ({
+  project: c.get("project"),
+  workspaceSlug: c.get("workspace").slug,
+});
+
+/** A tool reads in one tenant transaction. `metric_sql` opens its own, around its compiling. */
+const callTool = (c: TokenContext, name: string, args: unknown): Promise<Answer> =>
+  name === "metric_sql"
+    ? askMetricSql(contextOf(c), args)
+    : withTenant(c.get("workspace").id, () => readTool(c, name, args));
+
+async function readTool(c: TokenContext, name: string, args: unknown): Promise<Answer> {
   const p = c.get("project");
-  const ctx = { project: p, workspaceSlug: c.get("workspace").slug };
+  const ctx = contextOf(c);
   const needs = scopeOfTool(name);
   if (needs) {
     if (!tokenScopes(c.get("token").scope).includes(needs))
@@ -248,8 +260,6 @@ async function callTool(c: TokenContext, name: string, args: unknown): Promise<A
         asked,
       };
     }
-    case "metric_sql":
-      return askMetricSql(ctx, args);
     default:
       throw new ToolError(`Unknown tool "${name}".`);
   }

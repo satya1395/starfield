@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { getDb, schema } from "../db";
+import { getDb, schema, withTenant } from "../db";
 import type { Asked } from "./agentTools";
 import type { TokenVars } from "./apiTokens";
 
@@ -7,9 +7,17 @@ import type { TokenVars } from "./apiTokens";
  * Records one call an agent made with a project token: a line in the workspace's audit log, and
  * what it asked in `agent_questions`, which the Agents and Metrics pages count. A call about
  * several metrics is one line and one question per metric, each with the health it was told.
- * Runs in the request's transaction.
+ * Joins the caller's transaction, or runs in its own.
  */
-export async function recordAgentCall(
+export const recordAgentCall = (
+  by: Pick<TokenVars, "token" | "project">,
+  source: "MCP" | "API",
+  tool: string,
+  text: string,
+  asked: Asked | Asked[],
+) => withTenant(by.token.workspaceId, () => write(by, source, tool, text, asked));
+
+async function write(
   { token, project }: Pick<TokenVars, "token" | "project">,
   source: "MCP" | "API",
   tool: string,
@@ -17,7 +25,7 @@ export async function recordAgentCall(
   asked: Asked | Asked[],
 ) {
   const db = getDb();
-  // Hold the token for the rest of this request so a revoke waits and then nulls the question's
+  // Hold the token for the rest of the transaction so a revoke waits and then nulls the question's
   // token_id (on delete set null). A revoke that committed first leaves no row: record it with
   // no token rather than failing the foreign key.
   const [held] = await db

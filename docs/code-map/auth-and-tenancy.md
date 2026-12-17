@@ -145,12 +145,14 @@ sequenceDiagram
       Both actions write an audit row tagged `TOKEN`. Revoking deletes the row. Workspace tokens are still refused (501).
       The Agents page connects an agent through the same action, with `tokenClient` (Claude Code, Cursor, other); the
       row keeps the client and `created_by_user_id`, and the action returns the new `tokenId`.
-    - *Authenticate.* [`requireApiToken`](../../apps/api/src/lib/apiTokens.ts#L68)`(scope)` reads the bearer, looks the
+    - *Authenticate.* [`requireApiToken`](../../apps/api/src/lib/apiTokens.ts#L71)`(scope)` reads the bearer, looks the
       hash up on the system pool joined to its project and workspace
       ([`tokenFor`](../../apps/api/src/lib/apiTokens.ts#L41)), and refuses an unknown, expired or revoked token with 401,
       a token without that scope (`tokenScopes` splits the stored list) or an archived project with 403. It then sets `c.var.token`, `project` and `workspace`,
-      runs the rest of the request in `withTenant(token.workspaceId)`, and writes `last_used_at` at most once a minute, in a short transaction of its own committed first, so no row
+      and writes `last_used_at` at most once a minute, in a short transaction of its own, so no row
       lock on the token is held while the request's reads run (a revoke never waits on them).
+      It opens no tenant scope for the route: the MCP server runs each tool in `withTenant(token's workspace)`,
+      and `metric_sql` opens its own around its reads, so that no connection is held while it compiles.
       A token belongs to the project, not to a user: there is no membership or project role behind it.
     - *MCP.* [`POST /api/mcp`](../../apps/api/src/routes/mcp.ts#L223) is under `/api/*` so CloudFront sends it to the
       API. It is stateless Streamable HTTP: one JSON-RPC message per POST, a JSON answer, 202 for a notification, and
@@ -168,14 +170,15 @@ sequenceDiagram
       `AGENT`, source `MCP`, actor `API token <name>`. The same call writes an `agent_questions` row (tool, metric,
       `subject` for a model or run tool, environment, the health or outcome it was told, whether it carried a warning; the token's name is copied so a
       revoked agent's questions keep it).
-    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L115) answers it for MCP and for
+    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L217) answers it for MCP and for
       [`POST /api/metrics/sql`](../../apps/api/src/routes/metricSql.ts#L1) (same token, log source `API`). It finds the
       environment's newest `semantic_manifest.json` from a finished run, has
       [`lib/metricCompiler.ts`](../../apps/api/src/lib/metricCompiler.ts#L1) compile the request in a child process
       ([`metric-compiler/compiler.py`](../../apps/api/metric-compiler/compiler.py#L1), dbt's MetricFlow), and returns
       the SQL. starfield never runs it. Health covers every table the SQL reads for each metric, joined
       dimensions and the time spine included: the compiler reports the tables, and `models.alias` (else the name)
-      maps them to models. A metric held back leaves the request with no SQL. One question row per metric, with
+      maps them to models; when models in two schemas share an alias, the run's `manifest.json` says which one by the table's
+      full name. A metric held back leaves the request with no SQL. One question row per metric, with
       the SQL in `agent_questions.sql`. Why: [design](../design/query-metric.md).
     - *The rule for unhealthy metrics.* `projects.agent_rule` (null: the defaults in contracts'
       `DEFAULT_AGENT_RULE`) says, per state, whether agents get a metric with a warning or have it
@@ -345,7 +348,7 @@ the `tenant` policy like the rest of the `workspaces` row.
   `tags: ["staff"], internal: true`; read on `getSystemDb()` with an explicit column list, write an audit row for the
   workspace it touched, and add a case to [`staff.test.ts`](../../apps/api/src/routes/staff.test.ts#L44)'s `ROUTES`
   so the door cases cover it.
-- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L147) that
+- **Add an MCP tool**: a schema in `TOOLS` and a `case` in [`callTool`](../../apps/api/src/routes/mcp.ts#L154) that
   reads only through the token's `project` and returns its audit `line` and what it `asked` (stored in
   `agent_questions` for the Agents page); if it needs a new scope, add it to
   `PROJECT_TOKEN_SCOPES` and guard its route with `requireApiToken(scope, …)`.

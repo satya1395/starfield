@@ -9,12 +9,26 @@ import {
   RUNNER_PROTOCOL_CURRENT,
 } from "@starfield/contracts";
 import { and, desc, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
-import { getSystemDb, schema } from "../db";
+import { currentWorkspaceId, getSystemDb, schema } from "../db";
+import { artifactKey, artifactStore } from "../lib/artifacts";
 import { metricCompilerInstalled, stopMetricCompiler } from "../lib/metricCompiler";
 import { setOutboundForTests } from "../lib/outbound";
+
+/** The workspace whose transaction was open at each compile: none may be, it holds a connection. */
+const compiledInside: (string | null)[] = [];
+vi.mock("../lib/metricCompiler", async (original) => {
+  const real = await original<typeof import("../lib/metricCompiler")>();
+  return {
+    ...real,
+    compileMetric: (o: Parameters<typeof real.compileMetric>[0]) => {
+      compiledInside.push(currentWorkspaceId());
+      return real.compileMetric(o);
+    },
+  };
+});
 
 /**
  * Metrics against TEST_DATABASE_URL, in a workspace of their own. The example project's manifest
@@ -1131,6 +1145,44 @@ describe("API tokens and the MCP server", () => {
     expect(unknown.instructions).toContain("no build of analytics.marts.customers on record");
     await alias("");
 
+    // Two models, in two schemas, share the alias: the run's manifest says which one is read. The
+    // other was never built, so counting it would make the metric Broken and hold it back.
+    const [crm] = await db
+      .insert(schema.models)
+      .values({
+        workspaceId: ids.workspace,
+        projectId: ids.project,
+        name: "crm_customers",
+        alias: "customers",
+        uniqueId: "model.acme_analytics.crm_customers",
+      })
+      .returning({ id: schema.models.id });
+    const byCustomer = { metrics: ["gross_sales"], dimensions: ["customer__first_order__month"] };
+    const [run] = await db
+      .select({ id: schema.runs.id })
+      .from(schema.runs)
+      .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, 90)));
+    const manifestKey = artifactKey(ids.workspace, run?.id as string, "manifest.json");
+    // A file that cannot be read is our failure, not a table to pass over.
+    await artifactStore().put(manifestKey, Buffer.from("{"));
+    expect(await errorOf(byCustomer)).toContain("Try again in a minute");
+    const relation = (relation_name: string) => ({ relation_name });
+    await artifactStore().put(
+      manifestKey,
+      Buffer.from(
+        JSON.stringify({
+          nodes: {
+            "model.acme_analytics.customers": relation("analytics.marts.customers"),
+            "model.acme_analytics.crm_customers": relation("analytics.crm.customers"),
+          },
+        }),
+      ),
+    );
+    const shared = await sqlOf(byCustomer);
+    expect(shared.metrics[0]?.health).toEqual(joined.metrics[0]?.health);
+    expect(shared.unchecked).toEqual([]);
+    await db.delete(schema.models).where(eq(schema.models.id, crm?.id as string));
+
     // Held back: by its own state, and by that of a table it joins.
     const broken = await sqlOf({ metrics: ["gross_sales"], environment: "staging" });
     expect(broken).toEqual(expect.objectContaining({ sql: null, definedIn: null }));
@@ -1174,6 +1226,9 @@ describe("API tokens and the MCP server", () => {
     // The compiler is replaced when it is gone.
     await stopMetricCompiler();
     expect((await sqlOf({ metrics: ["gross_sales"] })).sql).toContain("SUM(amount)");
+
+    expect(compiledInside.length).toBeGreaterThan(5);
+    expect(new Set(compiledInside)).toEqual(new Set([null]));
 
     // The same over plain HTTP, logged as such.
     const post = (body: unknown, bearer = token) =>

@@ -236,7 +236,7 @@ flowchart LR
   apps_api_lib -->|1| apps_api_alerts
   apps_api_lib -->|1| apps_api_auth
   apps_api_lib -->|5| apps_api_routes
-  apps_api_routes -->|22| apps_api__root_
+  apps_api_routes -->|23| apps_api__root_
   apps_api_routes -->|1| apps_api_alerts
   apps_api_routes -->|1| apps_api_auth
   apps_api_routes -->|103| apps_api_lib
@@ -264,7 +264,7 @@ Most depended-on files (change these carefully):
 
 | File | Imported by |
 |---|---|
-| [src/db.ts](../../apps/api/src/db.ts) | 37 files |
+| [src/db.ts](../../apps/api/src/db.ts) | 38 files |
 | [src/env.ts](../../apps/api/src/env.ts) | 25 files |
 | [src/lib/openapi.ts](../../apps/api/src/lib/openapi.ts) | 21 files |
 | [src/lib/http.ts](../../apps/api/src/lib/http.ts) | 18 files |

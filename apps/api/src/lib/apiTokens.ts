@@ -61,9 +61,12 @@ export async function tokenFor(
 }
 
 /**
- * Guards a route with a project token of `scope`: sets `token`, `project` and `workspace`, and
- * runs the rest of the request fenced to the token's workspace. `refuse` shapes the error
- * response (the MCP route answers with a `WWW-Authenticate` header).
+ * Guards a route with a project token of `scope`: sets `token`, `project` and `workspace`.
+ * `refuse` shapes the error response (the MCP route answers with a `WWW-Authenticate` header).
+ *
+ * It opens no tenant scope for the route, unlike `requireWorkspace`: a scope is a transaction that
+ * holds a connection, and `metric_sql` waits for the compiler. The route must read and write inside
+ * `withTenant(workspace.id, …)` itself; outside it, queries run as the owner, without RLS.
  */
 export const requireApiToken =
   (
@@ -94,5 +97,5 @@ export const requireApiToken =
           ),
         );
     });
-    await withTenant(found.workspace.id, () => next());
+    await next();
   };

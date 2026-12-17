@@ -1,10 +1,12 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The client against a stand-in compiler, to see what it does when the real one misbehaves. */
-const FAKE = join(tmpdir(), `starfield-fake-compiler-${process.pid}.cjs`);
+const DIR = mkdtempSync(join(tmpdir(), "starfield-compiler-"));
+afterAll(() => rmSync(DIR, { recursive: true, force: true }));
+const FAKE = join(DIR, "fake.cjs");
 writeFileSync(
   FAKE,
   `const say = (v) => process.stdout.write(JSON.stringify(v) + "\\n");

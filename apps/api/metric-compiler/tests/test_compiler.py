@@ -81,6 +81,19 @@ def test_each_metric_says_which_tables_it_reads(compile_, rows):
     assert tables(joined, "gross_sales") == ["customers", "orders"]
 
 
+def test_a_table_named_in_a_filter_value_is_not_read(compile_, rows):
+    """The value is text to compare with, also after a quote, however the dialect escapes one."""
+    for dialect in compiler.ENGINES:
+        for value in ("analytics.marts.customers", "it's from analytics.marts.customers now"):
+            f = {"dimension": "status", "operator": "=", "value": value}
+            alone = compile_(dialect, metrics=["gross_sales"], filters=[f])
+            assert "analytics.marts.customers" in alone["ok"]["sql"]
+            assert tables(alone, "gross_sales") == ["orders"], (dialect, value)
+            # And a table that is read is still found next to it.
+            joined = compile_(dialect, metrics=["gross_sales"], dimensions=["customer__first_order__month"], filters=[f])
+            assert tables(joined, "gross_sales") == ["customers", "orders"], (dialect, value)
+
+
 def test_filters_dates_order_and_limit(compile_, rows):
     f = lambda d, o, v=None: {"dimension": d, "operator": o, "value": v}  # noqa: E731
     assert rows(compile_(metrics=["gross_sales"], filters=[f("order__status", "=", "returned")])) == [(5.0,)]

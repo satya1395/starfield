@@ -34,7 +34,7 @@ from metricflow.sql.render.snowflake import SnowflakeSqlPlanRenderer
 from metricflow_semantics.errors.error_classes import InformativeUserError
 from metricflow_semantics.model.dbt_manifest_parser import parse_manifest_from_dbt_generated_manifest
 from metricflow_semantics.model.semantic_manifest_lookup import SemanticManifestLookup
-from sqlglot import exp
+from sqlglot import exp, tokenize
 
 ENGINES = {
     "snowflake": (SqlEngine.SNOWFLAKE, SnowflakeSqlPlanRenderer),
@@ -71,7 +71,8 @@ class NoWarehouse:
 
     execute = dry_run = query
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """There is no connection to close."""
 
     def render_bind_parameter_key(self, key: str) -> str:
         return f":{key}"
@@ -97,9 +98,13 @@ class Project:
             self.engines[dialect] = MetricFlowEngine(self.lookup, NoWarehouse(dialect))
         return self.engines[dialect]
 
-    def read_by(self, sql: str) -> list[dict[str, str]]:
+    def read_by(self, sql: str, dialect: str) -> list[dict[str, str]]:
         """The tables the SQL reads. Taken from the SQL, because MetricFlow's plan leaves out the
-        time spine of a cumulative metric."""
+        time spine of a cumulative metric, and without its strings: a filter's value can be the
+        name of a table."""
+        for token in reversed(tokenize(sql, read=dialect)):
+            if token.token_type.name.endswith("STRING"):
+                sql = f"{sql[: token.start]}''{sql[token.end + 1 :]}"
         return [
             {"name": name, "alias": alias}
             for name, alias in sorted(self.relations.items())
@@ -223,14 +228,16 @@ def compile_request(project: Project, dialect: str, request: dict) -> dict:
     sql = result.sql_statement.without_descriptions.sql
     # Which tables each metric reads, so one metric's health is not judged by another's tables.
     alone = {
-        name: engine.explain(MetricFlowQueryRequest.create(metric_names=[name], **asked)).sql_statement.sql
+        name: engine.explain(
+            MetricFlowQueryRequest.create(metric_names=[name], **asked)
+        ).sql_statement.without_descriptions.sql
         for name in (metrics if len(metrics) > 1 else [])
     } or {metrics[0]: sql}
     # MetricFlow widens a range to whole periods of the grain, so say which days it covers.
     used = result.query_spec.time_range_constraint
     return {
         "sql": sql,
-        "reads": {name: project.read_by(text) for name, text in alone.items()},
+        "reads": {name: project.read_by(text, dialect) for name, text in alone.items()},
         "dimensions": groups,
         "dates": {
             "start": used.start_time.date().isoformat() if used and start else None,
