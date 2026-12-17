@@ -30,11 +30,12 @@ flowchart LR
 
 ## apps/web
 
-113 source files in 25 folders. An arrow means "imports from"; the label is how many import statements.
+118 source files in 26 folders. An arrow means "imports from"; the label is how many import statements.
 
 ```mermaid
 flowchart LR
   apps_web__root_["(root)"]
+  apps_web_features_agents["features/agents"]
   apps_web_features_alerts["features/alerts"]
   apps_web_features_environments["features/environments"]
   apps_web_features_home["features/home"]
@@ -62,6 +63,9 @@ flowchart LR
   apps_web__root_ -->|1| apps_web_lib
   apps_web__root_ -->|2| apps_web_mocks
   apps_web__root_ -->|1| apps_web_routes
+  apps_web_features_agents -->|1| apps_web_features_shell
+  apps_web_features_agents -->|3| apps_web_lib
+  apps_web_features_agents -->|3| apps_web_lib_api
   apps_web_features_alerts -->|1| apps_web_features_jobs
   apps_web_features_alerts -->|1| apps_web_features_shell
   apps_web_features_alerts -->|1| apps_web_lib
@@ -103,6 +107,7 @@ flowchart LR
   apps_web_features_runs -->|1| apps_web_features_tests
   apps_web_features_runs -->|7| apps_web_lib
   apps_web_features_runs -->|2| apps_web_lib_api
+  apps_web_features_settings -->|1| apps_web_features_agents
   apps_web_features_settings -->|2| apps_web_features_shared
   apps_web_features_settings -->|1| apps_web_features_shell
   apps_web_features_settings -->|2| apps_web_lib
@@ -129,6 +134,7 @@ flowchart LR
   apps_web_features_workspace -->|10| apps_web_lib_api
   apps_web_lib_api -->|1| apps_web_lib
   apps_web_lib -->|1| apps_web_lib_api
+  apps_web_routes -->|1| apps_web_features_agents
   apps_web_routes -->|1| apps_web_features_alerts
   apps_web_routes -->|1| apps_web_features_environments
   apps_web_routes -->|1| apps_web_features_home
@@ -147,8 +153,8 @@ flowchart LR
   apps_web_routes -->|1| apps_web_features_tests
   apps_web_routes -->|1| apps_web_features_upgrade
   apps_web_routes -->|9| apps_web_features_workspace
-  apps_web_routes -->|16| apps_web_lib
-  apps_web_routes -->|27| apps_web_lib_api
+  apps_web_routes -->|17| apps_web_lib
+  apps_web_routes -->|28| apps_web_lib_api
   apps_web_routes -->|3| apps_web_lib_stores
 ```
 
@@ -156,6 +162,7 @@ Workspace packages imported, by folder:
 
 | Folder | Imports |
 |---|---|
+| features/agents | `@starfield/contracts`, `@starfield/ui` |
 | features/alerts | `@starfield/contracts`, `@starfield/ui` |
 | features/environments | `@starfield/contracts`, `@starfield/ui` |
 | features/home | `@starfield/contracts`, `@starfield/ui` |
@@ -184,22 +191,22 @@ Most depended-on files (change these carefully):
 
 | File | Imported by |
 |---|---|
-| [src/lib/api/queries.ts](../../apps/web/src/lib/api/queries.ts) | 67 files |
-| [src/lib/search.ts](../../apps/web/src/lib/search.ts) | 21 files |
-| [src/features/shell/useProjectNav.ts](../../apps/web/src/features/shell/useProjectNav.ts) | 18 files |
+| [src/lib/api/queries.ts](../../apps/web/src/lib/api/queries.ts) | 71 files |
+| [src/lib/search.ts](../../apps/web/src/lib/search.ts) | 22 files |
+| [src/features/shell/useProjectNav.ts](../../apps/web/src/features/shell/useProjectNav.ts) | 19 files |
 | [src/lib/role.ts](../../apps/web/src/lib/role.ts) | 13 files |
 | [src/lib/analytics.ts](../../apps/web/src/lib/analytics.ts) | 11 files |
-| [src/lib/status.ts](../../apps/web/src/lib/status.ts) | 9 files |
+| [src/lib/status.ts](../../apps/web/src/lib/status.ts) | 11 files |
 | [src/features/lineage/nav.ts](../../apps/web/src/features/lineage/nav.ts) | 8 files |
 | [src/lib/api/client.ts](../../apps/web/src/lib/api/client.ts) | 7 files |
 | [src/lib/stores/ui.ts](../../apps/web/src/lib/stores/ui.ts) | 7 files |
 | [src/features/shared/pickers.tsx](../../apps/web/src/features/shared/pickers.tsx) | 6 files |
 | [src/features/shared/Avatar.tsx](../../apps/web/src/features/shared/Avatar.tsx) | 5 files |
-| [src/features/onboarding/AuthLayout.tsx](../../apps/web/src/features/onboarding/AuthLayout.tsx) | 4 files |
+| [src/features/agents/connect.ts](../../apps/web/src/features/agents/connect.ts) | 4 files |
 
 ## apps/api
 
-56 source files in 8 folders. An arrow means "imports from"; the label is how many import statements.
+58 source files in 8 folders. An arrow means "imports from"; the label is how many import statements.
 
 ```mermaid
 flowchart LR
@@ -215,7 +222,7 @@ flowchart LR
   apps_api__root_ -->|1| apps_api_auth
   apps_api__root_ -->|1| apps_api_dev
   apps_api__root_ -->|2| apps_api_lib
-  apps_api__root_ -->|17| apps_api_routes
+  apps_api__root_ -->|18| apps_api_routes
   apps_api__root_ -->|1| apps_api_scheduler
   apps_api__root_ -->|1| apps_api_webhooks
   apps_api_alerts -->|3| apps_api__root_
@@ -224,14 +231,14 @@ flowchart LR
   apps_api_auth -->|2| apps_api_lib
   apps_api_dev -->|1| apps_api__root_
   apps_api_dev -->|1| apps_api_lib
-  apps_api_lib -->|20| apps_api__root_
+  apps_api_lib -->|21| apps_api__root_
   apps_api_lib -->|1| apps_api_alerts
   apps_api_lib -->|1| apps_api_auth
   apps_api_lib -->|2| apps_api_routes
   apps_api_routes -->|23| apps_api__root_
   apps_api_routes -->|1| apps_api_alerts
   apps_api_routes -->|1| apps_api_auth
-  apps_api_routes -->|88| apps_api_lib
+  apps_api_routes -->|92| apps_api_lib
   apps_api_routes -->|5| apps_api_scheduler
   apps_api_scheduler -->|2| apps_api__root_
   apps_api_scheduler -->|4| apps_api_lib
@@ -256,11 +263,11 @@ Most depended-on files (change these carefully):
 
 | File | Imported by |
 |---|---|
-| [src/db.ts](../../apps/api/src/db.ts) | 34 files |
+| [src/db.ts](../../apps/api/src/db.ts) | 35 files |
 | [src/env.ts](../../apps/api/src/env.ts) | 23 files |
-| [src/lib/openapi.ts](../../apps/api/src/lib/openapi.ts) | 19 files |
-| [src/lib/http.ts](../../apps/api/src/lib/http.ts) | 17 files |
-| [src/lib/context.ts](../../apps/api/src/lib/context.ts) | 14 files |
+| [src/lib/openapi.ts](../../apps/api/src/lib/openapi.ts) | 20 files |
+| [src/lib/http.ts](../../apps/api/src/lib/http.ts) | 18 files |
+| [src/lib/context.ts](../../apps/api/src/lib/context.ts) | 15 files |
 | [src/lib/time.ts](../../apps/api/src/lib/time.ts) | 14 files |
 | [src/routes/mappers.ts](../../apps/api/src/routes/mappers.ts) | 11 files |
 | [src/lib/plan.ts](../../apps/api/src/lib/plan.ts) | 8 files |

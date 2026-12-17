@@ -2,7 +2,7 @@
 
 _Generated from `packages/db/src/schema.ts` by `pnpm docs:gen`. Do not edit by hand._
 
-37 tables. Row-level security policies live in the migrations under `packages/db/drizzle/`, not here; see [docs/SECURITY.md](../SECURITY.md) and [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
+38 tables. Row-level security policies live in the migrations under `packages/db/drizzle/`, not here; see [docs/SECURITY.md](../SECURITY.md) and [code-map/auth-and-tenancy.md](../code-map/auth-and-tenancy.md).
 
 ## Relationships
 
@@ -13,6 +13,12 @@ erDiagram
   access_requests {
     uuid id PK
     uuid workspace_id FK
+  }
+  agent_questions {
+    uuid id PK
+    uuid workspace_id FK
+    uuid project_id FK
+    uuid token_id FK
   }
   alert_deliveries {
     uuid id PK
@@ -29,6 +35,7 @@ erDiagram
     uuid id PK
     uuid workspace_id FK
     uuid project_id FK
+    uuid created_by_user_id FK
   }
   artifacts {
     uuid id PK
@@ -190,10 +197,13 @@ erDiagram
   workspaces {
     uuid id PK
   }
+  projects ||--|{ agent_questions : project_id
+  api_tokens ||--o{ agent_questions : token_id
   projects ||--|{ alert_deliveries : project_id
   runs ||--o{ alert_deliveries : run_id
   projects ||--|{ alert_rules : project_id
   projects ||--o{ api_tokens : project_id
+  users ||--o{ api_tokens : created_by_user_id
   runs ||--|{ artifacts : run_id
   users ||--o{ audit_events : actor_user_id
   connections ||--|{ connection_tests : connection_id
@@ -243,6 +253,24 @@ erDiagram
 | role | project_role: admin / developer / viewer |  |  |  |
 | reason | text |  | `` |  |
 | external | boolean |  | `false` |  |
+| created_at | timestamp with time zone |  | yes |  |
+
+### agent_questions
+
+| Column | Type | Null | Default | References |
+|---|---|---|---|---|
+| id | uuid |  | PK |  |
+| workspace_id | uuid |  |  | workspaces.id (on delete cascade) |
+| project_id | uuid |  |  | projects.id (on delete cascade) |
+| token_id | uuid | null |  | api_tokens.id (on delete set null) |
+| agent_name | text |  |  |  |
+| tool | text |  |  |  |
+| metric | text | null |  |  |
+| environment_slug | text | null |  |  |
+| environment_name | text | null |  |  |
+| outcome | text |  |  |  |
+| warned | boolean |  | `false` |  |
+| detail | text | null |  |  |
 | created_at | timestamp with time zone |  | yes |  |
 
 ### alert_deliveries
@@ -296,6 +324,8 @@ Unique: alert_rules_project_slug_idx
 | scope | text |  |  |  |
 | last_used_at | timestamp with time zone | null |  |  |
 | expires_at | timestamp with time zone | null |  |  |
+| client | text | null |  |  |
+| created_by_user_id | uuid | null |  | users.id (on delete set null) |
 | created_at | timestamp with time zone |  | yes |  |
 
 Unique: api_tokens_hash_idx

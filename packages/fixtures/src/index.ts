@@ -2,6 +2,7 @@
  * Sample data for starfield, shaped by @starfield/contracts. Used by the web app's MSW
  * mocks (with in-memory state machines) and by the database seed (static rows).
  */
+export * from "./agents";
 export * from "./alerts";
 export * from "./data";
 export * from "./issues";

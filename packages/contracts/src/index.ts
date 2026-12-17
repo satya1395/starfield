@@ -1715,6 +1715,10 @@ export type ProjectTokenScope = (typeof PROJECT_TOKEN_SCOPES)[number];
 export const TOKEN_EXPIRY_DAYS = [30, 90, 365] as const;
 /** Where the MCP server answers, on the console's own origin. */
 export const MCP_PATH = "/api/mcp";
+/** Where an agent runs; it picks the instructions the console shows when connecting it. */
+export const AGENT_CLIENTS = ["claude_code", "cursor", "other"] as const;
+export const AgentClient = z.enum(AGENT_CLIENTS);
+export type AgentClient = z.infer<typeof AgentClient>;
 
 export const ProjectSettingsAction = z.object({
   action: z.enum([
@@ -1740,6 +1744,8 @@ export const ProjectSettingsAction = z.object({
   tokenName: z.string().optional(),
   tokenScope: z.string().optional(),
   tokenExpiryDays: z.number().int().optional(),
+  /** create_token from the Agents page: where the agent runs. */
+  tokenClient: AgentClient.optional(),
 });
 export type ProjectSettingsAction = z.infer<typeof ProjectSettingsAction>;
 
@@ -2320,7 +2326,19 @@ export const AuditEvent = z.object({
   when: z.string(),
   actor: z.string(),
   initials: z.string().nullable(),
-  tag: z.enum(["RUN", "REPO", "JOB", "ACCESS", "ALERT", "CONNECTION", "CHANNEL", "SETTINGS"]),
+  tag: z.enum([
+    "RUN",
+    "REPO",
+    "JOB",
+    "ACCESS",
+    "ALERT",
+    "CONNECTION",
+    "CHANNEL",
+    "SETTINGS",
+    "TOKEN",
+    "AGENT",
+    "SUPPORT",
+  ]),
   text: z.string(),
   project: z.string(),
   source: z.string(),
@@ -2668,3 +2686,68 @@ export const UpgradeReport = z.object({
   probes: z.array(UpgradeProbe),
 });
 export type UpgradeReport = z.infer<typeof UpgradeReport>;
+
+// ---------------------------------------------------------------------------
+// Agents: the project's metrics:read tokens and the questions they asked the MCP server.
+// ---------------------------------------------------------------------------
+
+/** What an agent was told: a metric's health, the list (listed), no such metric, or an error. */
+export const AgentOutcome = z.enum([...MetricHealthState.options, "listed", "no_metric", "error"]);
+export type AgentOutcome = z.infer<typeof AgentOutcome>;
+
+export const AgentQuestion = z.object({
+  id: z.string(),
+  /** ISO time it asked. */
+  at: z.string(),
+  /** The token, or null once it is revoked; the name is kept either way. */
+  agentId: z.string().nullable(),
+  agentName: z.string(),
+  tool: z.string(),
+  metric: z.string().nullable(),
+  environment: z.string().nullable(),
+  environmentSlug: z.string().nullable(),
+  outcome: AgentOutcome,
+  /** The answer carried at least one metric that is not healthy. */
+  warned: z.boolean(),
+  detail: z.string().nullable(),
+});
+export type AgentQuestion = z.infer<typeof AgentQuestion>;
+
+export const AgentSummary = z.object({
+  id: z.string(),
+  name: z.string(),
+  prefix: z.string(),
+  client: AgentClient.nullable(),
+  createdBy: z.string().nullable(),
+  createdAt: z.string(),
+  expiresAt: z.string().nullable(),
+  lastQuestionAt: z.string().nullable(),
+  /** In the last 7 days. */
+  questions: z.number().int(),
+  warned: z.number().int(),
+});
+export type AgentSummary = z.infer<typeof AgentSummary>;
+
+export const AgentsPage = z.object({
+  agents: z.array(AgentSummary),
+  /** The project's latest questions, newest first. */
+  recent: z.array(AgentQuestion),
+});
+export type AgentsPage = z.infer<typeof AgentsPage>;
+
+export const AgentDetail = z.object({
+  agent: AgentSummary,
+  /** Metrics it read in the last 7 days, most asked first, with their health now. */
+  metrics: z.array(
+    z.object({
+      name: z.string(),
+      asked: z.number().int(),
+      environmentSlug: z.string(),
+      /** Null when the metric or its environment is gone. */
+      health: MetricHealthState.nullable(),
+    }),
+  ),
+  /** Its latest questions, newest first. */
+  questions: z.array(AgentQuestion),
+});
+export type AgentDetail = z.infer<typeof AgentDetail>;

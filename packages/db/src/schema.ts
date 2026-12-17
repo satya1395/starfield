@@ -780,12 +780,52 @@ export const apiTokens = pgTable(
     scope: text("scope").notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
+    /** For agent tokens: where the agent runs (claude_code, cursor, other); null for others. */
+    client: text("client"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("api_tokens_workspace_idx").on(t.workspaceId),
     // Authentication looks a token up by its hash; seeded and legacy rows have none.
     uniqueIndex("api_tokens_hash_idx").on(t.hash).where(sql`${t.hash} <> ''`),
+  ],
+);
+
+/**
+ * One tool call an agent made through the MCP server, with what it was told. Written next to the
+ * audit row, as fields the Agents page can count. The token's name is copied so a revoked agent's
+ * questions keep their name.
+ */
+export const agentQuestions = pgTable(
+  "agent_questions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: workspaceRef(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    tokenId: uuid("token_id").references(() => apiTokens.id, { onDelete: "set null" }),
+    agentName: text("agent_name").notNull(),
+    tool: text("tool").notNull(),
+    /** read_metric's metric; null for list_metrics. */
+    metric: text("metric"),
+    /** The environment's slug and name; null when the call failed before choosing one. */
+    environmentSlug: text("environment_slug"),
+    environmentName: text("environment_name"),
+    /** A metric health state, or listed, no_metric, error. */
+    outcome: text("outcome").notNull(),
+    /** The answer carried at least one metric that is not healthy. */
+    warned: boolean("warned").notNull().default(false),
+    /** list_metrics: "8 metrics, 6 not healthy"; an error's message. */
+    detail: text("detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("agent_questions_project_created_idx").on(t.projectId, t.createdAt),
+    index("agent_questions_token_created_idx").on(t.tokenId, t.createdAt),
   ],
 );
 

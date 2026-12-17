@@ -1,7 +1,6 @@
 import {
   type ProjectSettingsPage as Data,
   DBT_LINE_ORDER,
-  MCP_PATH,
   PROJECT_TOKEN_SCOPES,
   TOKEN_EXPIRY_DAYS,
 } from "@starfield/contracts";
@@ -35,6 +34,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
+import { claudeCommand, mcpUrl } from "@/features/agents/connect";
 import { Avatar } from "@/features/shared/Avatar";
 import { MemberPicker, TeamPicker } from "@/features/shared/pickers";
 import { useProjectNav } from "@/features/shell/useProjectNav";
@@ -532,10 +532,6 @@ function MembersTab({
     </Card>
   );
 }
-
-const mcpUrl = () => `${window.location.origin}${MCP_PATH}`;
-const claudeCommand = (token: string) =>
-  `claude mcp add --transport http starfield ${mcpUrl()} --header "Authorization: Bearer ${token}"`;
 
 function TokensTab({ workspace, project, act }: { workspace: string; project: string; act: Act }) {
   const { data } = useSuspenseQuery(projectSettingsTokensQuery(workspace, project));

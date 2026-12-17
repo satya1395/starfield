@@ -11,6 +11,7 @@ import type {
   RepositoryPage,
   RepositorySettings,
 } from "@starfield/contracts";
+import { connectAgent, revokeAgent } from "./agents";
 import { connections, members } from "./workspaceFixtures";
 
 // --- Environments -------------------------------------------------------------
@@ -313,6 +314,7 @@ export function projectSettingsTokensTab() {
 export function projectSettingsAction(body: ProjectSettingsAction): {
   ok: boolean;
   token?: string;
+  tokenId?: string;
 } {
   switch (body.action) {
     case "save_general":
@@ -357,21 +359,32 @@ export function projectSettingsAction(body: ProjectSettingsAction): {
       break;
     case "create_token": {
       const token = `sfp_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+      const tokenId = `tok_${tokSeq++}`;
+      const scope = body.tokenScope ?? "metrics:read";
+      if (scope === "metrics:read")
+        connectAgent({
+          id: tokenId,
+          name: body.tokenName?.trim() || "New agent",
+          prefix: `${token.slice(0, 10)}…`,
+          client: body.tokenClient ?? null,
+          days: body.tokenExpiryDays ?? 90,
+        });
       tokens = [
         ...tokens,
         {
-          id: `tok_${tokSeq++}`,
+          id: tokenId,
           name: body.tokenName?.trim() || "New token",
           prefix: `${token.slice(0, 10)}…`,
-          scope: body.tokenScope ?? "metrics:read",
+          scope,
           lastUsed: "never",
           expires: `in ${body.tokenExpiryDays ?? 90} days`,
         },
       ];
-      return { ok: true, token };
+      return { ok: true, token, tokenId };
     }
     case "revoke_token":
       tokens = tokens.filter((t) => t.id !== body.tokenId);
+      if (body.tokenId) revokeAgent(body.tokenId);
       break;
     case "pause":
       schedulerPaused = true;

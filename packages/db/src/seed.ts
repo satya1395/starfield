@@ -798,6 +798,56 @@ async function main() {
       expiresAt: null,
     })),
   ]);
+  // Agents: metrics:read tokens with the questions they asked (fixtures/agents.ts). Seeded tokens
+  // have no hash, so they cannot authenticate; create one in the console to try the MCP server.
+  const umaId = uid("uma@acme.com");
+  const agentTokens = await db
+    .insert(s.apiTokens)
+    .values(
+      fx.AGENT_SAMPLES.map((a) => ({
+        workspaceId: ws.id,
+        projectId: analytics.id,
+        name: a.name,
+        prefix: a.prefix,
+        scope: "metrics:read",
+        client: a.client,
+        createdByUserId: umaId ?? null,
+        createdAt: new Date(NOW.getTime() - a.createdDaysAgo * 86_400_000),
+        expiresAt: new Date(NOW.getTime() + a.expiresInDays * 86_400_000),
+      })),
+    )
+    .returning({ id: s.apiTokens.id, name: s.apiTokens.name });
+  const agentEnvNames = { prod: "Production", staging: "Staging" } as const;
+  await db.insert(s.agentQuestions).values(
+    fx.AGENT_QUESTION_SAMPLES.map((q) => {
+      const sample = fx.AGENT_SAMPLES.find((a) => a.key === q.agent);
+      const token = agentTokens.find((t) => t.name === sample?.name);
+      const at = new Date(NOW.getTime() - q.minutesAgo * 60_000);
+      return {
+        workspaceId: ws.id,
+        projectId: analytics.id,
+        tokenId: token?.id ?? null,
+        agentName: sample?.name ?? q.agent,
+        tool: q.tool,
+        metric: q.metric,
+        environmentSlug: q.env,
+        environmentName: agentEnvNames[q.env],
+        outcome: q.outcome,
+        warned: q.warned,
+        detail: q.detail,
+        createdAt: at,
+      };
+    }),
+  );
+  for (const t of agentTokens) {
+    const sample = fx.AGENT_SAMPLES.find((a) => a.name === t.name);
+    const last = fx.AGENT_QUESTION_SAMPLES.find((q) => q.agent === sample?.key);
+    if (last)
+      await db
+        .update(s.apiTokens)
+        .set({ lastUsedAt: new Date(NOW.getTime() - last.minutesAgo * 60_000) })
+        .where(eq(s.apiTokens.id, t.id));
+  }
   // Invitations. Real tokens are random (apps/api/src/routes/onboarding.ts) and so are these,
   // except the front-door demo below, whose link has to be typeable.
   const [sam, invitee] = await db
