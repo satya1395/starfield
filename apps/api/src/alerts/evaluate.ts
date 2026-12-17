@@ -1,6 +1,8 @@
+import type { MetricHealthState } from "@starfield/contracts";
 import { and, eq, gt, inArray, or } from "drizzle-orm";
 import { afterCommit, getDb, getSystemDb, schema, withTenant } from "../db";
 import { env } from "../env";
+import { metricHealthAcross } from "../lib/metricState";
 import { type AlertMessage, deliver } from "./deliver";
 
 type Severity = "error" | "warning" | "info";
@@ -14,8 +16,13 @@ type Event = {
   severity: Severity;
   /** Node name the rule selector is matched against (`orders`, `source:stripe.payments`). */
   subject: string;
-  /** Issue signature; `null` for events that are not tracked as issues (run_duration). */
+  /** Issue signature; `null` for events that are not tracked as issues (run_duration, metrics). */
   issueKey: string | null;
+  /** Stable delivery key (PagerDuty's `dedup_key`) for an event that is not an issue. */
+  key?: string;
+  /** Where the message links to, and what the link says; the run when unset. */
+  url?: string;
+  linkText?: string;
   title: string;
   body: string;
   /** Whether the underlying issue is new or regressed (drives "once per issue"). */
@@ -126,7 +133,12 @@ async function evaluateFinishedRun(run: typeof schema.runs.$inferSelect): Promis
   // resolve them. A CI or preview build of a branch reports through its own run and the pull
   // request's check, never by opening, closing or alerting on the project's issues.
   const [environment] = await db
-    .select({ contributesToLineage: schema.environments.contributesToLineage })
+    .select({
+      id: schema.environments.id,
+      slug: schema.environments.slug,
+      name: schema.environments.name,
+      contributesToLineage: schema.environments.contributesToLineage,
+    })
     .from(schema.environments)
     .where(eq(schema.environments.id, run.environmentId))
     .limit(1);
@@ -161,9 +173,13 @@ async function evaluateFinishedRun(run: typeof schema.runs.$inferSelect): Promis
     .where(eq(schema.workspaces.id, run.workspaceId))
     .limit(1);
   const jobSlug = job?.slug ?? "";
-  const runUrl = `${env.PUBLIC_ORIGIN}/w/${workspace?.slug ?? ""}/p/${project.slug}/runs/run_${run.number}`;
+  const projectUrl = `${env.PUBLIC_ORIGIN}/w/${workspace?.slug ?? ""}/p/${project.slug}`;
+  const runUrl = `${projectUrl}/runs/run_${run.number}`;
 
   const events = await collectEvents(run, results, job?.name ?? run.jobName);
+  // Metric health is not an issue, so it is worked out only when a rule asks for it.
+  if (rules.some((r) => r.event === "metric_health"))
+    events.push(...(await metricEvents(run, results, environment, projectUrl)));
   if (events.length === 0 || rules.length === 0) return;
 
   const channelSlugs = [...new Set(rules.flatMap((r) => r.channelIds))];
@@ -198,10 +214,11 @@ async function evaluateFinishedRun(run: typeof schema.runs.$inferSelect): Promis
       severity: ev.severity,
       title: ev.title + extra,
       body: ev.body,
-      url: runUrl,
+      url: ev.url ?? runUrl,
+      linkText: ev.linkText,
       project: project.name,
       rule: rule.name,
-      key: `${project.slug}:${rule.slug}:${ev.issueKey ?? run.id}`,
+      key: `${project.slug}:${rule.slug}:${ev.issueKey ?? ev.key ?? run.id}`,
     };
     // One slow webhook must not hold up the others: every channel is attempted in parallel and
     // each outcome is recorded, successful or not. `deliver()` never throws.
@@ -269,6 +286,57 @@ function ruleMatches(rule: Rule, e: Event, run: Run, jobSlug: string) {
     return (run.durationMs ?? 0) > thresholdMs(rule.threshold);
   }
   return true;
+}
+
+const HEALTH_LABEL: Record<MetricHealthState, string> = {
+  healthy: "Healthy",
+  test_warning: "Test warning",
+  failed_test: "Failed test",
+  old_data: "Old data",
+  broken: "Broken",
+};
+
+/**
+ * One `metric_health` event for each metric the run left unhealthy, among the metrics it read or
+ * tested: a run that did not touch a metric says nothing new about it. Fresh when the run made it
+ * worse, so "once per issue" sends on the change and not on every run that repeats it. Test
+ * warning is a warning; Failed test, Old data and Broken are errors.
+ */
+async function metricEvents(
+  run: Run,
+  results: Result[],
+  environment: { id: string; slug: string; name: string },
+  projectUrl: string,
+): Promise<Event[]> {
+  const changes = await metricHealthAcross(
+    { workspaceId: run.workspaceId, projectId: run.projectId },
+    environment,
+    run.number,
+    new Set(results.map((r) => r.name)),
+  );
+  return changes
+    .filter((c) => c.touched && c.after.state !== "healthy")
+    .map((c) => {
+      const now = HEALTH_LABEL[c.after.state];
+      const upTo = c.after.trueUpTo ? `True up to run #${c.after.trueUpTo.number}.` : "";
+      const search = new URLSearchParams({ env: environment.slug, metric: c.name });
+      return {
+        event: "metric_health",
+        severity: c.after.state === "test_warning" ? "warning" : "error",
+        subject: c.name,
+        issueKey: null,
+        key: `metric:${environment.slug}:${c.name}`,
+        title: c.worse
+          ? `${c.name} went from ${HEALTH_LABEL[c.before.state]} to ${now}`
+          : `${c.name} is still ${now}`,
+        body: [c.after.reason, upTo, `${run.jobName} #${run.number} · ${environment.name}`]
+          .filter(Boolean)
+          .join(" "),
+        url: `${projectUrl}/metrics?${search}`,
+        linkText: "Open metric",
+        fresh: c.worse,
+      } satisfies Event;
+    });
 }
 
 /** Users who get the in-app notification: direct project grants plus workspace owners/admins. */

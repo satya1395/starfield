@@ -1396,6 +1396,8 @@ export const AlertEvent = z.enum([
   "issue_regressed",
   "run_duration",
   "credential_expiry",
+  /** A metric turns Failed test, Old data or Broken (error), or Test warning (warning). */
+  "metric_health",
 ]);
 export type AlertEvent = z.infer<typeof AlertEvent>;
 

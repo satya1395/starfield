@@ -6,8 +6,10 @@ export type AlertMessage = {
   severity: "error" | "warning" | "info";
   title: string;
   body: string;
-  /** Absolute link to the run in the web app. */
+  /** Absolute link in the web app: the run, or for a metric alert the metric. */
   url: string;
+  /** What the link says in Slack and PagerDuty; "Open run" when unset. */
+  linkText?: string;
   project: string;
   rule: string;
   /** Stable key for de-duplication on the receiving side (PagerDuty dedup_key, webhook id). */
@@ -60,7 +62,7 @@ export async function deliver(channel: Channel, msg: AlertMessage): Promise<Deli
                 elements: [
                   {
                     type: "mrkdwn",
-                    text: `${msg.project} · rule *${msg.rule}* · <${msg.url}|Open run>`,
+                    text: `${msg.project} · rule *${msg.rule}* · <${msg.url}|${msg.linkText ?? "Open run"}>`,
                   },
                 ],
               },
@@ -90,7 +92,7 @@ export async function deliver(channel: Channel, msg: AlertMessage): Promise<Deli
                     : "info",
               custom_details: { body: msg.body, rule: msg.rule },
             },
-            links: [{ href: msg.url, text: "Open run" }],
+            links: [{ href: msg.url, text: msg.linkText ?? "Open run" }],
           },
           { allowedHosts: ["events.pagerduty.com"] },
         );
@@ -101,7 +103,13 @@ export async function deliver(channel: Channel, msg: AlertMessage): Promise<Deli
         const headers: Record<string, string> = {};
         const token = secretString(secret, "token", "bearer");
         if (token) headers.authorization = `Bearer ${token}`;
-        await postJson(url, { id: msg.key, ...msg, sentAt: new Date().toISOString() }, { headers });
+        // The payload keeps its documented fields; the link's wording is for chat tools only.
+        const { linkText: _linkText, ...payload } = msg;
+        await postJson(
+          url,
+          { id: msg.key, ...payload, sentAt: new Date().toISOString() },
+          { headers },
+        );
         // The host only: a webhook URL can carry a token in its path or query.
         return { ok: true, detail: `posted to ${new URL(url).hostname}` };
       }
