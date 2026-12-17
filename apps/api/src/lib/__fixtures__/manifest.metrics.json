@@ -465,7 +465,8 @@
       "name": "customers",
       "original_file_path": "models/marts/customers.sql",
       "resource_type": "model",
-      "schema": "main"
+      "schema": "main",
+      "relation_name": "analytics.marts.customers"
     },
     "model.acme_analytics.metricflow_time_spine": {
       "config": {
@@ -478,7 +479,8 @@
       "name": "metricflow_time_spine",
       "original_file_path": "models/marts/metricflow_time_spine.sql",
       "resource_type": "model",
-      "schema": "main"
+      "schema": "main",
+      "relation_name": "analytics.marts.metricflow_time_spine"
     },
     "model.acme_analytics.orders": {
       "config": {
@@ -491,7 +493,8 @@
       "name": "orders",
       "original_file_path": "models/marts/orders.sql",
       "resource_type": "model",
-      "schema": "main"
+      "schema": "main",
+      "relation_name": "analytics.marts.orders"
     },
     "model.acme_analytics.stg_customers": {
       "config": {
@@ -504,7 +507,8 @@
       "name": "stg_customers",
       "original_file_path": "models/staging/stg_customers.sql",
       "resource_type": "model",
-      "schema": "main"
+      "schema": "main",
+      "relation_name": "analytics.marts.stg_customers"
     },
     "model.acme_analytics.stg_orders": {
       "config": {
@@ -517,7 +521,8 @@
       "name": "stg_orders",
       "original_file_path": "models/staging/stg_orders.sql",
       "resource_type": "model",
-      "schema": "main"
+      "schema": "main",
+      "relation_name": "analytics.marts.stg_orders"
     },
     "model.acme_analytics.stg_payments": {
       "config": {
@@ -530,7 +535,8 @@
       "name": "stg_payments",
       "original_file_path": "models/staging/stg_payments.sql",
       "resource_type": "model",
-      "schema": "main"
+      "schema": "main",
+      "relation_name": "analytics.marts.stg_payments"
     }
   },
   "semantic_models": {

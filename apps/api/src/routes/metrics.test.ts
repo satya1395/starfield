@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -13,7 +13,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { drainAlertEvaluations } from "../alerts/evaluate";
 import { createApp } from "../app";
 import { currentWorkspaceId, getSystemDb, schema } from "../db";
-import { artifactKey, artifactStore } from "../lib/artifacts";
 import { metricCompilerInstalled, stopMetricCompiler } from "../lib/metricCompiler";
 import { setOutboundForTests } from "../lib/outbound";
 
@@ -1130,54 +1129,36 @@ describe("API tokens and the MCP server", () => {
       "metric_sql gross_sales, new_customers in Production: failed_test; old_data",
     );
 
-    // A table no build reported on is named, not passed over. Here customers has another alias.
-    const alias = (value: string) =>
+    // A table that is no known model's here is named, not passed over.
+    const byCustomer = { metrics: ["gross_sales"], dimensions: ["customer__first_order__month"] };
+    const tables = (model: string, value: Record<string, string>) =>
       db
         .update(schema.models)
-        .set({ alias: value })
-        .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, "customers")));
-    await alias("dim_customers");
-    const unknown = await sqlOf({
-      metrics: ["gross_sales"],
-      dimensions: ["customer__first_order__month"],
-    });
+        .set({ tables: value })
+        .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, model)));
+    const [customers] = await db
+      .select({ tables: schema.models.tables })
+      .from(schema.models)
+      .where(and(eq(schema.models.projectId, ids.project), eq(schema.models.name, "customers")));
+    expect(customers?.tables).toEqual({ [ids.prod]: "analytics.marts.customers" });
+    await tables("customers", { [randomUUID()]: "analytics.marts.customers" });
+    const unknown = await sqlOf(byCustomer);
     expect(unknown.unchecked).toEqual(["analytics.marts.customers"]);
     expect(unknown.instructions).toContain("no build of analytics.marts.customers on record");
-    await alias("");
+    await tables("customers", customers?.tables ?? {});
 
-    // Two models, in two schemas, share the alias: the run's manifest says which one is read. The
-    // other was never built, so counting it would make the metric Broken and hold it back.
+    // A table of the same name in another schema is another model's. It was never built, so
+    // counting it would make the metric Broken and hold it back.
     const [crm] = await db
       .insert(schema.models)
       .values({
         workspaceId: ids.workspace,
         projectId: ids.project,
         name: "crm_customers",
-        alias: "customers",
         uniqueId: "model.acme_analytics.crm_customers",
+        tables: { [ids.prod]: "analytics.crm.customers" },
       })
       .returning({ id: schema.models.id });
-    const byCustomer = { metrics: ["gross_sales"], dimensions: ["customer__first_order__month"] };
-    const [run] = await db
-      .select({ id: schema.runs.id })
-      .from(schema.runs)
-      .where(and(eq(schema.runs.projectId, ids.project), eq(schema.runs.number, 90)));
-    const manifestKey = artifactKey(ids.workspace, run?.id as string, "manifest.json");
-    // A file that cannot be read is our failure, not a table to pass over.
-    await artifactStore().put(manifestKey, Buffer.from("{"));
-    expect(await errorOf(byCustomer)).toContain("Try again in a minute");
-    const relation = (relation_name: string) => ({ relation_name });
-    await artifactStore().put(
-      manifestKey,
-      Buffer.from(
-        JSON.stringify({
-          nodes: {
-            "model.acme_analytics.customers": relation("analytics.marts.customers"),
-            "model.acme_analytics.crm_customers": relation("analytics.crm.customers"),
-          },
-        }),
-      ),
-    );
     const shared = await sqlOf(byCustomer);
     expect(shared.metrics[0]?.health).toEqual(joined.metrics[0]?.health);
     expect(shared.unchecked).toEqual([]);

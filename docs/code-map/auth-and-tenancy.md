@@ -170,15 +170,15 @@ sequenceDiagram
       `AGENT`, source `MCP`, actor `API token <name>`. The same call writes an `agent_questions` row (tool, metric,
       `subject` for a model or run tool, environment, the health or outcome it was told, whether it carried a warning; the token's name is copied so a
       revoked agent's questions keep it).
-    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L217) answers it for MCP and for
+    - *`metric_sql`.* [`askMetricSql`](../../apps/api/src/lib/metricSql.ts#L171) answers it for MCP and for
       [`POST /api/metrics/sql`](../../apps/api/src/routes/metricSql.ts#L1) (same token, log source `API`). It finds the
       environment's newest `semantic_manifest.json` from a finished run, has
       [`lib/metricCompiler.ts`](../../apps/api/src/lib/metricCompiler.ts#L1) compile the request in a child process
       ([`metric-compiler/compiler.py`](../../apps/api/metric-compiler/compiler.py#L1), dbt's MetricFlow), and returns
       the SQL. starfield never runs it. Health covers every table the SQL reads for each metric, joined
-      dimensions and the time spine included: the compiler reports the tables, and `models.alias` (else the name)
-      maps them to models; when models in two schemas share an alias, the run's `manifest.json` says which one by the table's
-      full name. A metric held back leaves the request with no SQL. One question row per metric, with
+      dimensions and the time spine included: the compiler reports the tables, and `models.tables`
+      (environment → the model's full table name there, stored when a run uploads its `manifest.json`) says which model
+      each one is; a table that is none is named in `unchecked`. A metric held back leaves the request with no SQL. One question row per metric, with
       the SQL in `agent_questions.sql`. Why: [design](../design/query-metric.md).
     - *The rule for unhealthy metrics.* `projects.agent_rule` (null: the defaults in contracts'
       `DEFAULT_AGENT_RULE`) says, per state, whether agents get a metric with a warning or have it

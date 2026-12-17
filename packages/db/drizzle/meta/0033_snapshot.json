@@ -1,5 +1,5 @@
 {
-  "id": "38cafb3e-4101-4059-9ca1-99028d148b7b",
+  "id": "795b7250-9916-4455-b1a5-9c627a484195",
   "prevId": "19235a56-7214-41fc-9cf6-a8a4d4f67062",
   "version": "7",
   "dialect": "postgresql",
@@ -2954,12 +2954,12 @@
           "notNull": true,
           "default": "''"
         },
-        "alias": {
-          "name": "alias",
-          "type": "text",
+        "tables": {
+          "name": "tables",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "''"
+          "default": "'{}'::jsonb"
         },
         "description": {
           "name": "description",

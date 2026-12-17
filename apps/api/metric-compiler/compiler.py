@@ -90,7 +90,7 @@ class Project:
         self.grains = GRAINS | {g["name"] for s in spines for g in s.get("custom_granularities") or []}
         # Every table MetricFlow can read: one per semantic model, and the time spines.
         nodes = [x["node_relation"] for x in [*(raw.get("semantic_models") or []), *spines] if x.get("node_relation")]
-        self.relations = {n["relation_name"]: n["alias"] for n in nodes if n.get("relation_name")}
+        self.relations = sorted({n["relation_name"] for n in nodes if n.get("relation_name")})
         self.engines: dict[str, MetricFlowEngine] = {}
 
     def engine(self, dialect: str) -> MetricFlowEngine:
@@ -98,18 +98,18 @@ class Project:
             self.engines[dialect] = MetricFlowEngine(self.lookup, NoWarehouse(dialect))
         return self.engines[dialect]
 
-    def read_by(self, sql: str, dialect: str) -> list[dict[str, str]]:
+    def read_by(self, sql: str, dialect: str) -> list[str]:
         """The tables the SQL reads. Taken from the SQL, because MetricFlow's plan leaves out the
         time spine of a cumulative metric, and without its strings: a filter's value can be the
         name of a table."""
         for token in reversed(tokenize(sql, read=dialect)):
             if token.token_type.name.endswith("STRING"):
                 sql = f"{sql[: token.start]}''{sql[token.end + 1 :]}"
-        return [
-            {"name": name, "alias": alias}
-            for name, alias in sorted(self.relations.items())
-            if re.search(rf"(?<![\w\"`.]){re.escape(name)}(?![\w\"`.])", sql)
-        ]
+        read = [n for n in self.relations if re.search(rf"(?<![\w\"`.]){re.escape(n)}(?![\w\"`.])", sql)]
+        # Every metric reads a table. None found means we misread the SQL, and its health would be a guess.
+        if not read:
+            raise RuntimeError("no table of the manifest found in the SQL")
+        return read
 
 
 class Names:

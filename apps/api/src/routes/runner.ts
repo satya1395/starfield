@@ -289,6 +289,7 @@ async function ingestGraphArtifact(run: RunRow, name: string, bytes: Buffer) {
       const result = await ingestManifest({
         workspaceId: run.workspaceId,
         projectId: run.projectId,
+        environmentId: run.environmentId,
         parsed,
         authoritative: environment.authoritative,
       });

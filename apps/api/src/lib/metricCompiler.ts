@@ -28,8 +28,8 @@ const MAX_WAITING = 50;
 
 export interface CompiledMetric {
   sql: string;
-  /** Metric name → the tables its part of the request reads. */
-  reads: Record<string, { name: string; alias: string }[]>;
+  /** Metric name → the tables its part of the request reads, by their full names. */
+  reads: Record<string, string[]>;
   dimensions: string[];
   dates: { start: string | null; end: string | null };
 }

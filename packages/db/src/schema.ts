@@ -519,8 +519,8 @@ export const models = pgTable(
     // --- from the manifest.json of the run that last built the project (0013) ---
     /** dbt's `unique_id` (`model.pkg.name`, `seed.…`, `snapshot.…`, `source.…`); "" until ingested. */
     uniqueId: text("unique_id").notNull().default(""),
-    /** The table's name in the warehouse, when it is not `name`; "" when it is, or not known yet. */
-    alias: text("alias").notNull().default(""),
+    /** Environment ID → the node's full table name there (dbt's `relation_name`), from its runs. */
+    tables: jsonb("tables").$type<Record<string, string>>().notNull().default({}),
     description: text("description").notNull().default(""),
     /** Warehouse schema the node materialises into, as dbt resolved it. */
     schema: text("schema").notNull().default(""),

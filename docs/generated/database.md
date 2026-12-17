@@ -628,7 +628,7 @@ Unique: metrics_project_name_idx
 | has_tests | boolean |  | `true` |  |
 | suggested_tests | jsonb |  | yes |  |
 | unique_id | text |  | `` |  |
-| alias | text |  | `` |  |
+| tables | jsonb |  | yes |  |
 | description | text |  | `` |  |
 | schema | text |  | `` |  |
 | tags | jsonb |  | yes |  |

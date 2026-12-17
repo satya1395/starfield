@@ -28,7 +28,7 @@ export async function projectGraph(scope: Scope): Promise<Map<string, GraphNode>
       name: schema.models.name,
       materialization: schema.models.materialization,
       upstream: schema.models.upstream,
-      alias: schema.models.alias,
+      tables: schema.models.tables,
     })
     .from(schema.models)
     .where(

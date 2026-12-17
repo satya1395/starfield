@@ -149,15 +149,15 @@ _Generated from the running Hono app and the route files by `pnpm docs:gen`. Do 
 
 | Method | Path | Contracts |
 |---|---|---|
-| POST | [`/api/runner/claim`](../../apps/api/src/routes/runner.ts#L597) | `RunnerClaimRequest` |
-| POST | [`/api/runner/connection-tests/:id/finish`](../../apps/api/src/routes/runner.ts#L655) | `ConnectionTestFinish` |
-| GET | [`/api/runner/runs/:id/defer-manifest`](../../apps/api/src/routes/runner.ts#L694) |  |
-| POST | [`/api/runner/runs/:id/heartbeat`](../../apps/api/src/routes/runner.ts#L709) | `RunnerHeartbeat` |
-| PATCH | [`/api/runner/runs/:id/steps/:index`](../../apps/api/src/routes/runner.ts#L732) | `RunnerStepUpdate` |
-| POST | [`/api/runner/runs/:id/logs`](../../apps/api/src/routes/runner.ts#L789) | `RunnerLogBatch` |
-| POST | [`/api/runner/runs/:id/results`](../../apps/api/src/routes/runner.ts#L839) | `RunnerResultsBatch` |
-| POST | [`/api/runner/runs/:id/artifacts/:name`](../../apps/api/src/routes/runner.ts#L982) |  |
-| POST | [`/api/runner/runs/:id/finish`](../../apps/api/src/routes/runner.ts#L1034) | `RunnerFinish` |
+| POST | [`/api/runner/claim`](../../apps/api/src/routes/runner.ts#L598) | `RunnerClaimRequest` |
+| POST | [`/api/runner/connection-tests/:id/finish`](../../apps/api/src/routes/runner.ts#L656) | `ConnectionTestFinish` |
+| GET | [`/api/runner/runs/:id/defer-manifest`](../../apps/api/src/routes/runner.ts#L695) |  |
+| POST | [`/api/runner/runs/:id/heartbeat`](../../apps/api/src/routes/runner.ts#L710) | `RunnerHeartbeat` |
+| PATCH | [`/api/runner/runs/:id/steps/:index`](../../apps/api/src/routes/runner.ts#L733) | `RunnerStepUpdate` |
+| POST | [`/api/runner/runs/:id/logs`](../../apps/api/src/routes/runner.ts#L790) | `RunnerLogBatch` |
+| POST | [`/api/runner/runs/:id/results`](../../apps/api/src/routes/runner.ts#L840) | `RunnerResultsBatch` |
+| POST | [`/api/runner/runs/:id/artifacts/:name`](../../apps/api/src/routes/runner.ts#L983) |  |
+| POST | [`/api/runner/runs/:id/finish`](../../apps/api/src/routes/runner.ts#L1035) | `RunnerFinish` |
 
 ## [routes/runs.ts](../../apps/api/src/routes/runs.ts)
 

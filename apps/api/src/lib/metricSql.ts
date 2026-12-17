@@ -24,7 +24,7 @@ import {
   type ToolContext,
   ToolError,
 } from "./agentTools";
-import { artifactKey, artifactText } from "./artifacts";
+import { artifactText } from "./artifacts";
 import {
   type CompiledMetric,
   CompileRefused,
@@ -73,7 +73,6 @@ async function newestManifest(scope: Scope, environmentId: string) {
       key: schema.artifacts.storageKey,
       size: schema.artifacts.size,
       run: schema.runs.number,
-      runId: schema.runs.id,
     })
     .from(schema.artifacts)
     .innerJoin(schema.runs, eq(schema.runs.id, schema.artifacts.runId))
@@ -90,51 +89,6 @@ async function newestManifest(scope: Scope, environmentId: string) {
     .orderBy(desc(schema.runs.number))
     .limit(1);
   return row;
-}
-
-/**
- * Which model each table of a run is (`relation_name` → `unique_id`), from the run's manifest. A
- * finished run's files do not change, so the last few are kept.
- */
-const runTables = new Map<string, Promise<Map<string, string>>>();
-const KEEP_RUNS = 5;
-
-function tablesOfRun(workspaceId: string, runId: string): Promise<Map<string, string>> {
-  const key = artifactKey(workspaceId, runId, "manifest.json");
-  const read =
-    runTables.get(key) ??
-    artifactText(key).then((text) => {
-      const { nodes = {} } = JSON.parse(text ?? "{}") as {
-        nodes?: Record<string, { relation_name?: string | null }>;
-      };
-      return new Map(
-        Object.entries(nodes).flatMap(([id, n]) =>
-          n.relation_name ? [[n.relation_name, id]] : [],
-        ),
-      );
-    });
-  runTables.delete(key);
-  runTables.set(key, read);
-  read.catch(() => runTables.delete(key));
-  for (const oldest of [...runTables.keys()].slice(0, -KEEP_RUNS)) runTables.delete(oldest);
-  return read;
-}
-
-/**
- * The model behind a table the SQL reads. Its alias says which, unless models in two schemas share
- * one: then the run's manifest does, by the table's full name.
- */
-async function modelOf(
-  table: { name: string; alias: string },
-  graph: Map<string, GraphNode>,
-  tables: () => Promise<Map<string, string>>,
-): Promise<string | undefined> {
-  const named = [...graph.values()].filter(
-    (n) => n.kind !== "source" && (n.alias || n.name) === table.alias,
-  );
-  if (named.length < 2) return named[0]?.uniqueId;
-  const id = (await tables()).get(table.name);
-  return named.find((n) => n.uniqueId === id)?.uniqueId;
 }
 
 /** The health of any set of models in the environment, read as the Metrics page reads it. */
@@ -289,11 +243,6 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
   if (manifest.size > MAX_MANIFEST_BYTES)
     throw failure("This project's semantic manifest is too large for starfield to compile from.");
 
-  /** Our own fault, and perhaps gone the next time: the reason goes to the log. */
-  const later = (e: unknown) => {
-    console.error(`[metric_sql] ${p.slug} run ${manifest.run}: ${(e as Error).message}`);
-    return failure("starfield could not write the SQL just now. Try again in a minute.");
-  };
   const { environment: _, ...asked } = request;
   let compiled: CompiledMetric;
   try {
@@ -310,23 +259,22 @@ export async function askMetricSql(ctx: ToolContext, args: unknown): Promise<Ans
   } catch (e) {
     if (e instanceof CompileRefused) throw failure(e.message);
     if (!(e instanceof CompilerUnavailable)) throw e;
-    throw later(e);
+    console.error(`[metric-compiler] ${p.slug} run ${manifest.run}: ${e.message}`);
+    throw failure("starfield could not write the SQL just now. Try again in a minute.");
   }
 
   // Grouping or filtering by another model's dimension joins that model, and some metrics read
   // the time spine: the answer is only as good as those tables too.
-  // Without this file the health of a table is not known, which is no reason to pass it over.
-  const tables = () =>
-    tablesOfRun(p.workspaceId, manifest.runId).catch((e) => {
-      throw later(e);
-    });
+  const modelOf = new Map(
+    [...graph.values()].flatMap((n) => (n.tables?.[at.id] ? [[n.tables[at.id], n.uniqueId]] : [])),
+  );
   const unchecked = new Set<string>();
   const joined = new Map<string, string[]>();
   for (const m of metrics) {
     const extra: string[] = [];
-    for (const t of compiled.reads[m.name] ?? []) {
-      const model = await modelOf(t, graph, tables);
-      if (!model) unchecked.add(t.name);
+    for (const table of compiled.reads[m.name] ?? []) {
+      const model = modelOf.get(table);
+      if (!model) unchecked.add(table);
       else if (!m.models.includes(model)) extra.push(model);
     }
     joined.set(m.name, extra);

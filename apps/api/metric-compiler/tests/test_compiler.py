@@ -53,7 +53,7 @@ def rows():
 
 
 def tables(answer, metric):
-    return [r["alias"] for r in answer["ok"]["reads"][metric]]
+    return [name.removeprefix("analytics.marts.") for name in answer["ok"]["reads"][metric]]
 
 
 def test_totals_ratios_and_derived_metrics(compile_, rows):
@@ -92,6 +92,22 @@ def test_a_table_named_in_a_filter_value_is_not_read(compile_, rows):
             # And a table that is read is still found next to it.
             joined = compile_(dialect, metrics=["gross_sales"], dimensions=["customer__first_order__month"], filters=[f])
             assert tables(joined, "gross_sales") == ["customers", "orders"], (dialect, value)
+
+
+def test_tables_are_found_as_each_warehouse_quotes_them():
+    """dbt quotes every part of the name except on Snowflake, with backticks where " is a string."""
+    for dialect, q in {"bigquery": "`", "databricks": "`", "redshift": '"', "postgres": '"', "duckdb": '"', "snowflake": ""}.items():
+        names = {t: ".".join(f"{q}{p}{q}" for p in ("my-project" if q else "analytics", "marts", t)) for t in ("orders", "customers")}
+        raw = json.loads(MANIFEST)
+        for model in raw["semantic_models"]:
+            model["node_relation"]["relation_name"] = names[model["node_relation"]["alias"]]
+        request = {"metrics": ["gross_sales"], "dimensions": ["customer__first_order__month"]}
+        a = compiler.Compiler().answer({"key": "k", "dialect": dialect, "manifest": json.dumps(raw), "request": request})
+        assert a["ok"]["reads"]["gross_sales"] == sorted(names.values()), dialect
+    # Quoted for another warehouse, the names are strings there: an error, not "reads nothing".
+    wrong = json.dumps(raw).replace("analytics.marts.orders", '\\"a\\".\\"marts\\".\\"orders\\"')
+    a = compiler.Compiler().answer({"key": "k", "dialect": "bigquery", "manifest": wrong, "request": {"metrics": ["gross_sales"]}})
+    assert "no table" in a["failed"]
 
 
 def test_filters_dates_order_and_limit(compile_, rows):
